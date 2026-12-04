@@ -1,0 +1,127 @@
+.loan-hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.loan-hero-balance {
+  font-size: 2rem;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-dates-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.date-box {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: #faf9f5;
+}
+
+.date-box.goal {
+  background: var(--status-goal-bg);
+  border-color: var(--status-goal-border);
+}
+
+.date-box-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.date-box.goal .date-box-label {
+  color: var(--status-goal-ink);
+}
+
+.date-box-value {
+  font-size: 0.98rem;
+  font-weight: 700;
+  margin-top: 3px;
+  color: var(--ink-primary);
+}
+
+.loan-timeline {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  padding-left: 22px;
+}
+
+.loan-timeline::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: var(--border-subtle);
+}
+
+.loan-timeline-item {
+  position: relative;
+  padding-bottom: 18px;
+}
+
+.loan-timeline-item:last-child {
+  padding-bottom: 0;
+}
+
+.loan-timeline-dot {
+  position: absolute;
+  left: -21px;
+  top: 5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--brand);
+  border: 2.5px solid var(--bg-surface);
+  box-shadow: 0 0 0 1px var(--brand-border);
+}
+
+.loan-timeline-dot.prepayment {
+  background: #165270;
+  box-shadow: 0 0 0 1px #b8d7e6;
+}
+
+.loan-timeline-dot.rate_revision {
+  background: #b6852a;
+  box-shadow: 0 0 0 1px #f2d49b;
+}
+
+.linked-record-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: #faf9f5;
+  width: 100%;
+  text-align: left;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.linked-record-box:hover {
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+
+@media (max-width: 600px) {
+  .loan-hero-balance {
+    font-size: 1.65rem;
+  }
+  .loan-dates-compare {
+    grid-template-columns: 1fr;
+  }
+}

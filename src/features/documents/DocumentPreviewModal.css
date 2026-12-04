@@ -1,0 +1,50 @@
+.doc-preview-frame {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: #faf9f5;
+  overflow: hidden;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  text-align: center;
+  gap: 10px;
+}
+
+.doc-preview-img {
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.doc-preview-pdf {
+  width: 100%;
+  height: 380px;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.doc-replace-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 0.8rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.doc-replace-label:hover {
+  background: var(--bg-subtle);
+}
+
+.doc-replace-label input {
+  display: none;
+}

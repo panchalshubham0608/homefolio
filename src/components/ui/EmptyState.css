@@ -1,0 +1,36 @@
+.empty-state {
+  text-align: center;
+  padding: 40px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.empty-state-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.empty-state-title {
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.empty-state-desc {
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+  max-width: 380px;
+}
+
+.empty-state-action {
+  margin-top: 8px;
+}

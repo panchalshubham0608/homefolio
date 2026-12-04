@@ -1,0 +1,34 @@
+.masked-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.81rem;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  max-width: 100%;
+}
+
+.masked-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.masked-toggle {
+  border: none;
+  background: transparent;
+  padding: 2px;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.masked-toggle:hover {
+  color: var(--ink-primary);
+  background: rgba(0, 0, 0, 0.06);
+}

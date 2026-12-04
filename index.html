@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0F5C4D" />
+    <meta
+      name="description"
+      content="Homefolio — Private household financial command centre for loans, insurance, investments, documents and emergency readiness."
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Homefolio" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <!--
+      TODO(security): Configure strict HTTP response headers at the hosting layer
+      (Firebase Hosting / CDN) before production launch:
+      - Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self';
+        img-src 'self' blob: data:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com;
+        object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self';
+      - X-Frame-Options: DENY
+      - X-Content-Type-Options: nosniff
+      - Strict-Transport-Security: max-age=31536000; includeSubDomains
+      - Cache-Control: no-store on sensitive API responses
+      (Meta CSP is intentionally deferred to HTTP headers because Vite HMR requires dev preamble scripts
+      and frame-ancestors is only enforced via HTTP response headers.)
+    -->
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>Homefolio — Family Finance</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

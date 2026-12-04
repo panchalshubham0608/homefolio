@@ -1,0 +1,1971 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import { isFirebaseEnvConfigured } from '../config/firebaseEnv';
+import { createSampleWorkspace } from '../data/seedData';
+import {
+  getFirebaseServices,
+  toUserFacingFirebaseError,
+} from '../services/firebase';
+import {
+  checkHouseholdExists,
+  clearFinancialCollectionsInFirestore,
+  createHouseholdForUser,
+  createInviteInFirestore,
+  deleteContactDoc,
+  deleteDocumentMeta,
+  deleteInvestmentDocs,
+  deleteLoanDocs,
+  deletePolicyDoc,
+  deleteReminderDoc,
+  fetchUserProfile,
+  joinHouseholdWithInviteCode,
+  removeMemberFromFirestore,
+  revokeInviteInFirestore,
+  saveContactDoc,
+  saveDocumentMeta,
+  saveHouseholdFields,
+  saveInvestmentDoc,
+  saveInvestmentSnapshotDoc,
+  saveLoanDoc,
+  saveLoanEventDoc,
+  savePolicyDoc,
+  saveReminderDoc,
+  subscribeHouseholdWorkspace,
+  updateMemberDriveAccessInFirestore,
+  updateMemberRoleInFirestore,
+} from '../services/firestoreService';
+import type {
+  AuthMode,
+  DocumentLink,
+  EmergencyContact,
+  HouseholdDocument,
+  HouseholdInvite,
+  HouseholdMember,
+  HouseholdSettings,
+  HouseholdWorkspaceState,
+  InsurancePolicy,
+  Investment,
+  InvestmentSnapshot,
+  Loan,
+  LoanEvent,
+  MemberRole,
+  OwnerLabel,
+  Reminder,
+} from '../types/finance';
+import { todayISO } from '../utils/format';
+import { generateInviteCode, generateSecureId } from '../utils/validation';
+
+export interface AuthUserSummary {
+  uid: string;
+  email: string;
+  displayName: string;
+}
+
+export type NewLoanInput = Omit<
+  Loan,
+  'id' | 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy' | 'status' | 'flaggedForReview'
+> & { flaggedForReview?: boolean };
+
+export type NewLoanEventInput = Omit<LoanEvent, 'id' | 'createdAt' | 'createdBy'>;
+
+export type NewPolicyInput = Omit<
+  InsurancePolicy,
+  | 'id'
+  | 'createdAt'
+  | 'createdBy'
+  | 'updatedAt'
+  | 'updatedBy'
+  | 'status'
+  | 'reviewNotes'
+  | 'flaggedForReview'
+> & { flaggedForReview?: boolean };
+
+export type NewInvestmentInput = Omit<
+  Investment,
+  'id' | 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy' | 'status' | 'flaggedForReview'
+> & { flaggedForReview?: boolean };
+
+export type NewSnapshotInput = Omit<InvestmentSnapshot, 'id' | 'createdAt' | 'createdBy'>;
+
+export type NewDocumentInput = Omit<
+  HouseholdDocument,
+  'id' | 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy' | 'uploadedAt'
+>;
+
+export type NewReminderInput = Omit<
+  Reminder,
+  'id' | 'createdAt' | 'createdBy' | 'status' | 'completedAt' | 'completedBy'
+>;
+
+export type NewContactInput = Omit<
+  EmergencyContact,
+  'id' | 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy'
+>;
+
+export interface InviteInput {
+  inviteeName: string;
+  email: string;
+  relationship: string;
+  role: Exclude<MemberRole, 'owner'>;
+  grantDriveAccess: boolean;
+  note?: string;
+}
+
+interface HouseholdContextValue {
+  authMode: AuthMode;
+  authChecking: boolean;
+  authBusy: boolean;
+  authError: string;
+  clearAuthError: () => void;
+  syncError: string;
+  clearSyncError: () => void;
+  authUser: AuthUserSummary | null;
+  isLiveFirestore: boolean;
+  workspace: HouseholdWorkspaceState;
+  currentMember: HouseholdMember;
+  canWrite: boolean;
+  canManageHousehold: boolean;
+  // Auth & workspace lifecycle
+  signInWithGoogle: () => Promise<void>;
+  finishFirstTimeProfile: (displayName: string) => Promise<boolean>;
+  acceptInviteCode: (inviteCode: string, displayName: string) => Promise<boolean>;
+  startOnboarding: () => void;
+  switchActiveMember: (uid: string) => void;
+  resetSampleData: () => void;
+  signOut: () => void;
+  // Household profile & settings
+  updateHouseholdMeta: (updates: {
+    name?: string;
+    driveConnected?: boolean;
+    driveFolderName?: string;
+  }) => void;
+  updateSettings: (updates: Partial<HouseholdSettings>) => void;
+  markHouseholdReviewed: () => void;
+  updateEmergencyNote: (note: string) => void;
+  markEmergencyReviewed: () => void;
+  // Owner labels
+  addOwnerLabel: (label: Omit<OwnerLabel, 'id'>) => void;
+  removeOwnerLabel: (id: string) => void;
+  // Family sharing & members
+  inviteFamilyMember: (input: InviteInput) => HouseholdInvite;
+  revokeInvite: (inviteId: string) => void;
+  simulateAcceptInvite: (inviteId: string) => void;
+  updateMemberRole: (uid: string, role: MemberRole) => void;
+  toggleMemberDriveAccess: (uid: string) => void;
+  removeMember: (uid: string) => void;
+  // Loans
+  createLoan: (input: NewLoanInput) => Loan;
+  updateLoan: (id: string, input: Partial<NewLoanInput> & { flaggedForReview?: boolean }) => void;
+  toggleArchiveLoan: (id: string) => void;
+  deleteLoan: (id: string) => void;
+  addLoanEvent: (input: NewLoanEventInput) => void;
+  // Insurance
+  createPolicy: (input: NewPolicyInput) => InsurancePolicy;
+  updatePolicy: (id: string, input: Partial<NewPolicyInput> & { flaggedForReview?: boolean }) => void;
+  toggleArchivePolicy: (id: string) => void;
+  deletePolicy: (id: string) => void;
+  recordPolicyReview: (policyId: string, note: string, clearFlag?: boolean) => void;
+  // Investments
+  createInvestment: (input: NewInvestmentInput) => Investment;
+  updateInvestment: (id: string, input: Partial<NewInvestmentInput> & { flaggedForReview?: boolean }) => void;
+  toggleArchiveInvestment: (id: string) => void;
+  deleteInvestment: (id: string) => void;
+  addInvestmentSnapshot: (input: NewSnapshotInput) => void;
+  // Documents (Google Drive metadata persisted in Firestore)
+  addDocument: (input: NewDocumentInput) => HouseholdDocument;
+  replaceDocumentFile: (
+    id: string,
+    fileMeta: {
+      fileName: string;
+      driveFileId: string;
+      mimeType: string;
+      fileSizeBytes: number;
+      localPreviewUrl?: string;
+    }
+  ) => void;
+  updateDocumentLinks: (id: string, links: DocumentLink[]) => void;
+  deleteDocument: (id: string) => void;
+  // Reminders
+  addReminder: (input: NewReminderInput) => Reminder;
+  toggleReminderComplete: (id: string) => void;
+  deleteReminder: (id: string) => void;
+  // Contacts
+  addContact: (input: NewContactInput) => void;
+  updateContact: (id: string, input: Partial<NewContactInput>) => void;
+  deleteContact: (id: string) => void;
+  // Danger zone
+  clearAllHouseholdRecords: () => void;
+  // Helpers
+  getOwnerLabel: (id: string) => OwnerLabel | undefined;
+}
+
+const HouseholdContext = createContext<HouseholdContextValue | null>(null);
+
+function createEmptyWorkspaceSkeleton(householdId: string, user: AuthUserSummary): HouseholdWorkspaceState {
+  const today = todayISO();
+  const selfLabelId = 'own_self';
+  return {
+    household: {
+      id: householdId,
+      name: 'Loading household…',
+      defaultCurrency: 'INR',
+      createdAt: today,
+      createdBy: user.uid,
+      isSampleData: false,
+      drive: {
+        connected: false,
+        providerLabel: 'Google Drive (Not connected)',
+        rootFolderName: 'Homefolio Vault',
+        rootFolderIdMasked: 'Not linked yet',
+        scope: 'drive.file',
+        sharedWithMemberCount: 1,
+        lastSyncedAt: today,
+        subfolders: [],
+      },
+      settings: {
+        staleThresholdDays: 60,
+        expiryWarningMonths: 12,
+        maskSensitiveByDefault: true,
+        compactIndianNumbers: false,
+        lastHouseholdReviewDate: today,
+        emergencyLastReviewedDate: today,
+        emergencyReviewedBy: user.displayName,
+        emergencyWhatToDoFirst: '',
+      },
+    },
+    ownerLabels: [{ id: selfLabelId, name: user.displayName.split(/\s+/)[0] || 'Self', relationship: 'Self', color: '#0F5C4D' }],
+    members: [
+      {
+        uid: user.uid,
+        role: 'owner',
+        displayName: user.displayName,
+        email: user.email,
+        ownerLabelId: selfLabelId,
+        relationship: 'Self',
+        status: 'active',
+        driveAccessGranted: true,
+        joinedAt: today,
+        lastActiveAt: today,
+      },
+    ],
+    invites: [],
+    loans: [],
+    loanEvents: [],
+    policies: [],
+    investments: [],
+    investmentSnapshots: [],
+    documents: [],
+    reminders: [],
+    contacts: [],
+  };
+}
+
+function toSummary(user: User): AuthUserSummary {
+  const email = user.email ?? '';
+  const fallbackName = email ? email.split('@')[0] : 'Member';
+  return {
+    uid: user.uid,
+    email,
+    displayName: user.displayName?.trim() || fallbackName,
+  };
+}
+
+/**
+ * Household state + live Firebase Authentication & Cloud Firestore sync provider.
+ *
+ * Security notes:
+ * - Client-side `canWrite` / `canManageHousehold` are UX helpers only; authorization
+ *   is enforced server-side in `firestore.rules`.
+ * - Firestore is initialized with `memoryLocalCache()` in `src/services/firebase.ts`
+ *   so sensitive financial records are not persisted offline in IndexedDB.
+ * - Never log user objects, auth tokens, or financial payloads to console.
+ */
+export function HouseholdProvider({ children }: { children: ReactNode }) {
+  const [authChecking, setAuthChecking] = useState<boolean>(() => isFirebaseEnvConfigured());
+  const [authMode, setAuthMode] = useState<AuthMode>('signed_out');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
+  const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(null);
+
+  const [workspace, setWorkspace] = useState<HouseholdWorkspaceState>(() =>
+    createSampleWorkspace()
+  );
+  const [activeMemberUid, setActiveMemberUid] = useState<string>('');
+
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const activeBlobUrlsRef = useRef<Set<string>>(new Set());
+  const localDocPreviewMapRef = useRef<Map<string, string>>(new Map());
+  const firebaseUserRef = useRef<User | null>(null);
+
+  const isLiveFirestore = Boolean(activeHouseholdId && authUser);
+
+  const clearAuthError = useCallback(() => setAuthError(''), []);
+  const clearSyncError = useCallback(() => setSyncError(''), []);
+
+  const revokeAllBlobUrls = useCallback(() => {
+    for (const url of activeBlobUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    activeBlobUrlsRef.current.clear();
+    localDocPreviewMapRef.current.clear();
+  }, []);
+
+  const runPersist = useCallback((op: Promise<unknown>, fallbackMessage: string) => {
+    void op.then(
+      () => {
+        setSyncError('');
+      },
+      (err: unknown) => {
+        setSyncError(toUserFacingFirebaseError(err, fallbackMessage));
+      }
+    );
+  }, []);
+
+  // Observe Firebase Authentication state
+  useEffect(() => {
+    if (!isFirebaseEnvConfigured()) {
+      setAuthChecking(false);
+      return;
+    }
+
+    let cancelled = false;
+    const { auth } = getFirebaseServices();
+
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      firebaseUserRef.current = fbUser;
+
+      if (!fbUser) {
+        if (!cancelled) {
+          setAuthUser(null);
+          setActiveHouseholdId(null);
+          setActiveMemberUid('');
+          setAuthMode('signed_out');
+          setAuthChecking(false);
+          setSyncError('');
+        }
+        return;
+      }
+
+      const summary = toSummary(fbUser);
+      setAuthUser(summary);
+      setActiveMemberUid(summary.uid);
+
+      void (async () => {
+        try {
+          const profile = await fetchUserProfile(summary.uid);
+          if (cancelled) return;
+
+          if (profile?.activeHouseholdId) {
+            const exists = await checkHouseholdExists(profile.activeHouseholdId);
+            if (cancelled) return;
+            if (exists) {
+              setWorkspace((prev) =>
+                prev.household.id === profile.activeHouseholdId
+                  ? prev
+                  : createEmptyWorkspaceSkeleton(profile.activeHouseholdId!, {
+                      ...summary,
+                      displayName: profile.displayName || summary.displayName,
+                    })
+              );
+              setActiveHouseholdId(profile.activeHouseholdId);
+              setAuthMode('authenticated');
+              setAuthChecking(false);
+              if (!window.location.hash || window.location.hash === '#/') {
+                window.location.hash = '#/overview';
+              }
+              return;
+            }
+          }
+
+          // First-time authenticated user: show display-name override / profile creation step
+          setActiveHouseholdId(null);
+          setAuthMode('onboarding');
+          setAuthChecking(false);
+        } catch (err: unknown) {
+          if (cancelled) return;
+          setAuthError(
+            toUserFacingFirebaseError(
+              err,
+              'Signed in, but could not check your Firestore profile. Ensure Cloud Firestore is enabled and firestore.rules are deployed.'
+            )
+          );
+          setActiveHouseholdId(null);
+          setAuthMode('onboarding');
+          setAuthChecking(false);
+        }
+      })();
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  // Live Firestore subscriptions for the active household
+  useEffect(() => {
+    if (!activeHouseholdId || !authUser) return;
+
+    const unsubscribe = subscribeHouseholdWorkspace(activeHouseholdId, {
+      onHouseholdDoc: (household, ownerLabels) => {
+        setWorkspace((prev) => ({
+          ...prev,
+          household,
+          ownerLabels: ownerLabels.length > 0 ? ownerLabels : prev.ownerLabels,
+        }));
+      },
+      onMembers: (members) => {
+        if (members.length === 0) return;
+        setWorkspace((prev) => ({ ...prev, members }));
+      },
+      onInvites: (invites) => {
+        setWorkspace((prev) => ({ ...prev, invites }));
+      },
+      onLoans: (loans) => {
+        setWorkspace((prev) => ({ ...prev, loans }));
+      },
+      onLoanEvents: (loanEvents) => {
+        setWorkspace((prev) => ({ ...prev, loanEvents }));
+      },
+      onPolicies: (policies) => {
+        setWorkspace((prev) => ({ ...prev, policies }));
+      },
+      onInvestments: (investments) => {
+        setWorkspace((prev) => ({ ...prev, investments }));
+      },
+      onSnapshots: (investmentSnapshots) => {
+        setWorkspace((prev) => ({ ...prev, investmentSnapshots }));
+      },
+      onDocuments: (documents) => {
+        const merged = documents.map((d) => {
+          const localUrl = localDocPreviewMapRef.current.get(d.id);
+          return localUrl ? { ...d, localPreviewUrl: localUrl } : d;
+        });
+        setWorkspace((prev) => ({ ...prev, documents: merged }));
+      },
+      onReminders: (reminders) => {
+        setWorkspace((prev) => ({ ...prev, reminders }));
+      },
+      onContacts: (contacts) => {
+        setWorkspace((prev) => ({ ...prev, contacts }));
+      },
+      onMissingHousehold: () => {
+        setActiveHouseholdId(null);
+        setAuthMode('onboarding');
+      },
+      onError: (err: unknown) => {
+        setSyncError(
+          toUserFacingFirebaseError(
+            err,
+            'Live Firestore sync paused due to a connection or permissions error.'
+          )
+        );
+      },
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [activeHouseholdId, authUser]);
+
+  const currentMember = useMemo<HouseholdMember>(() => {
+    const matched = workspace.members.find((m) => m.uid === activeMemberUid);
+    if (matched) return matched;
+    if (authUser) {
+      const byAuth = workspace.members.find((m) => m.uid === authUser.uid);
+      if (byAuth) return byAuth;
+      return {
+        uid: authUser.uid,
+        role: 'owner',
+        displayName: authUser.displayName,
+        email: authUser.email,
+        ownerLabelId: workspace.ownerLabels[0]?.id ?? 'own_self',
+        relationship: 'Self',
+        status: 'active',
+        driveAccessGranted: true,
+        joinedAt: todayISO(),
+        lastActiveAt: todayISO(),
+      };
+    }
+    return workspace.members[0];
+  }, [workspace.members, workspace.ownerLabels, activeMemberUid, authUser]);
+
+  const actorName = currentMember?.displayName ?? authUser?.displayName ?? 'Member';
+  const canManageHousehold = currentMember?.role === 'owner';
+  const canWrite = currentMember?.role === 'owner' || currentMember?.role === 'member';
+
+  // Helper to sync bidirectional loan <-> policy links
+  const syncLinksFromLoan = (
+    policies: InsurancePolicy[],
+    loanId: string,
+    linkedPolicyIds: string[]
+  ): { nextPolicies: InsurancePolicy[]; changed: InsurancePolicy[] } => {
+    const linkedSet = new Set(linkedPolicyIds);
+    const changed: InsurancePolicy[] = [];
+    const nextPolicies = policies.map((pol) => {
+      const hasLoan = pol.linkedLoanIds.includes(loanId);
+      const shouldHave = linkedSet.has(pol.id);
+      if (hasLoan === shouldHave) return pol;
+      const updated: InsurancePolicy = {
+        ...pol,
+        linkedLoanIds: shouldHave
+          ? [...pol.linkedLoanIds, loanId]
+          : pol.linkedLoanIds.filter((id) => id !== loanId),
+      };
+      changed.push(updated);
+      return updated;
+    });
+    return { nextPolicies, changed };
+  };
+
+  const syncLinksFromPolicy = (
+    loans: Loan[],
+    policyId: string,
+    linkedLoanIds: string[]
+  ): { nextLoans: Loan[]; changed: Loan[] } => {
+    const linkedSet = new Set(linkedLoanIds);
+    const changed: Loan[] = [];
+    const nextLoans = loans.map((loan) => {
+      const hasPol = loan.linkedPolicyIds.includes(policyId);
+      const shouldHave = linkedSet.has(loan.id);
+      if (hasPol === shouldHave) return loan;
+      const updated: Loan = {
+        ...loan,
+        linkedPolicyIds: shouldHave
+          ? [...loan.linkedPolicyIds, policyId]
+          : loan.linkedPolicyIds.filter((id) => id !== policyId),
+      };
+      changed.push(updated);
+      return updated;
+    });
+    return { nextLoans, changed };
+  };
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthError('');
+    if (!isFirebaseEnvConfigured()) {
+      setAuthError(
+        'Firebase environment variables are missing. Add VITE_FIREBASE_* values to .env.local and restart the dev server.'
+      );
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const { auth, googleProvider } = getFirebaseServices();
+      await signInWithPopup(auth, googleProvider);
+      // onAuthStateChanged routes returning users to #/overview and new users to display-name confirmation
+    } catch (err: unknown) {
+      setAuthError(
+        toUserFacingFirebaseError(err, 'Google sign-in failed. Please try again.')
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const finishFirstTimeProfile = useCallback(
+    async (displayName: string): Promise<boolean> => {
+      if (!authUser) return false;
+      const cleanName = displayName.trim();
+      setAuthError('');
+      setAuthBusy(true);
+      try {
+        const fbUser = firebaseUserRef.current;
+        if (fbUser && cleanName !== (fbUser.displayName ?? '')) {
+          await updateProfile(fbUser, { displayName: cleanName });
+        }
+        const firstName = cleanName.split(/\s+/)[0] || cleanName;
+        const householdName = `${firstName}’s Household`;
+
+        const { householdId, initialState } = await createHouseholdForUser({
+          uid: authUser.uid,
+          email: authUser.email,
+          displayName: cleanName,
+          householdName,
+        });
+
+        setAuthUser({ ...authUser, displayName: cleanName });
+        setWorkspace(initialState);
+        setActiveMemberUid(authUser.uid);
+        setActiveHouseholdId(householdId);
+        setAuthMode('authenticated');
+        setSyncError('');
+        return true;
+      } catch (err: unknown) {
+        setAuthError(
+          toUserFacingFirebaseError(
+            err,
+            'Could not create your profile in Firestore. Please check your connection and Firestore rules.'
+          )
+        );
+        return false;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [authUser]
+  );
+
+  const acceptInviteCode = useCallback(
+    async (inviteCode: string, displayName: string): Promise<boolean> => {
+      if (!authUser) return false;
+      const cleanName = displayName.trim() || authUser.displayName;
+      setAuthError('');
+      setAuthBusy(true);
+      try {
+        const fbUser = firebaseUserRef.current;
+        if (fbUser && cleanName !== (fbUser.displayName ?? '')) {
+          await updateProfile(fbUser, { displayName: cleanName });
+        }
+        const { householdId } = await joinHouseholdWithInviteCode({
+          uid: authUser.uid,
+          email: authUser.email,
+          displayName: cleanName,
+          inviteCode,
+        });
+        setAuthUser({ ...authUser, displayName: cleanName });
+        setWorkspace(
+          createEmptyWorkspaceSkeleton(householdId, { ...authUser, displayName: cleanName })
+        );
+        setActiveMemberUid(authUser.uid);
+        setActiveHouseholdId(householdId);
+        setAuthMode('authenticated');
+        setSyncError('');
+        return true;
+      } catch (err: unknown) {
+        if (err instanceof Error) {
+          if (err.message === 'INVITE_NOT_FOUND') {
+            setAuthError('Invitation code not found. Double-check the code with your household owner.');
+            return false;
+          }
+          if (err.message === 'INVITE_USED') {
+            setAuthError('This invitation has already been used or revoked.');
+            return false;
+          }
+          if (err.message === 'INVITE_EMAIL_MISMATCH') {
+            setAuthError('This invitation was sent to a different Google email address.');
+            return false;
+          }
+          if (err.message === 'INVITE_EXPIRED') {
+            setAuthError('This invitation code has expired. Ask the household owner for a new invite.');
+            return false;
+          }
+        }
+        setAuthError(
+          toUserFacingFirebaseError(
+            err,
+            'Could not verify this invite code. Make sure it was sent to your signed-in Google email.'
+          )
+        );
+        return false;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [authUser]
+  );
+
+  const startOnboarding = useCallback(() => {
+    setAuthError('');
+    setAuthMode('onboarding');
+  }, []);
+
+  const switchActiveMember = useCallback((uid: string) => {
+    setActiveMemberUid(uid);
+  }, []);
+
+  const resetSampleData = useCallback(() => {
+    // Only available locally when not connected to a live Firestore household
+    if (activeHouseholdId) {
+      setSyncError('Sample data reset is disabled while connected to a live Firestore household.');
+      return;
+    }
+    revokeAllBlobUrls();
+    const sample = createSampleWorkspace();
+    setWorkspace(sample);
+    setActiveMemberUid('uid_arjun');
+  }, [activeHouseholdId, revokeAllBlobUrls]);
+
+  const signOut = useCallback(() => {
+    revokeAllBlobUrls();
+    setActiveHouseholdId(null);
+    setAuthUser(null);
+    setActiveMemberUid('');
+    setAuthMode('signed_out');
+    setSyncError('');
+    setAuthError('');
+
+    const finishRedirect = () => {
+      window.location.hash = '';
+      window.location.assign('/');
+    };
+
+    if (isFirebaseEnvConfigured()) {
+      const { auth } = getFirebaseServices();
+      void firebaseSignOut(auth).finally(finishRedirect);
+    } else {
+      finishRedirect();
+    }
+  }, [revokeAllBlobUrls]);
+
+  // Household settings
+  const updateHouseholdMeta = useCallback(
+    (updates: { name?: string; driveConnected?: boolean; driveFolderName?: string }) => {
+      if (!canManageHousehold) return;
+      const prev = workspaceRef.current;
+      const nextFolder = updates.driveFolderName?.trim() || prev.household.drive.rootFolderName;
+      const nextConnected =
+        updates.driveConnected !== undefined ? updates.driveConnected : prev.household.drive.connected;
+      const nextName = updates.name?.trim() || prev.household.name;
+      const nextDrive = {
+        ...prev.household.drive,
+        connected: nextConnected,
+        providerLabel: nextConnected
+          ? 'Google Drive (Connected)'
+          : 'Google Drive (Not connected)',
+        rootFolderName: nextFolder,
+        rootFolderIdMasked: nextConnected ? '1aB9•••••7xQ2' : 'Not linked yet',
+        lastSyncedAt: todayISO(),
+      };
+      setWorkspace((curr) => ({
+        ...curr,
+        household: { ...curr.household, name: nextName, drive: nextDrive },
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveHouseholdFields(activeHouseholdId, { name: nextName, drive: nextDrive }),
+          'Failed to save household profile.'
+        );
+      }
+    },
+    [canManageHousehold, activeHouseholdId, runPersist]
+  );
+
+  const updateSettings = useCallback(
+    (updates: Partial<HouseholdSettings>) => {
+      if (!canWrite) return;
+      const nextSettings: HouseholdSettings = {
+        ...workspaceRef.current.household.settings,
+        ...updates,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        household: { ...prev.household, settings: nextSettings },
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveHouseholdFields(activeHouseholdId, { settings: nextSettings }),
+          'Failed to save household settings.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
+  );
+
+  const markHouseholdReviewed = useCallback(() => {
+    updateSettings({ lastHouseholdReviewDate: todayISO() });
+  }, [updateSettings]);
+
+  const updateEmergencyNote = useCallback(
+    (note: string) => {
+      if (!canManageHousehold) return;
+      const today = todayISO();
+      updateSettings({
+        emergencyWhatToDoFirst: note,
+        emergencyLastReviewedDate: today,
+        emergencyReviewedBy: actorName,
+      });
+    },
+    [canManageHousehold, actorName, updateSettings]
+  );
+
+  const markEmergencyReviewed = useCallback(() => {
+    const today = todayISO();
+    const nextSettings: HouseholdSettings = {
+      ...workspaceRef.current.household.settings,
+      emergencyLastReviewedDate: today,
+      emergencyReviewedBy: actorName,
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      household: { ...prev.household, settings: nextSettings },
+    }));
+    if (activeHouseholdId && canWrite) {
+      runPersist(
+        saveHouseholdFields(activeHouseholdId, { settings: nextSettings }),
+        'Failed to update emergency review date.'
+      );
+    }
+  }, [actorName, activeHouseholdId, canWrite, runPersist]);
+
+  // Owner labels
+  const addOwnerLabel = useCallback(
+    (label: Omit<OwnerLabel, 'id'>) => {
+      if (!canManageHousehold) return;
+      const nextLabels = [...workspaceRef.current.ownerLabels, { ...label, id: generateSecureId('own') }];
+      setWorkspace((prev) => ({ ...prev, ownerLabels: nextLabels }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveHouseholdFields(activeHouseholdId, { ownerLabels: nextLabels }),
+          'Failed to add owner label.'
+        );
+      }
+    },
+    [canManageHousehold, activeHouseholdId, runPersist]
+  );
+
+  const removeOwnerLabel = useCallback(
+    (id: string) => {
+      if (!canManageHousehold) return;
+      if (workspaceRef.current.ownerLabels.length <= 1) return;
+      const nextLabels = workspaceRef.current.ownerLabels.filter((o) => o.id !== id);
+      setWorkspace((prev) => ({ ...prev, ownerLabels: nextLabels }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveHouseholdFields(activeHouseholdId, { ownerLabels: nextLabels }),
+          'Failed to remove owner label.'
+        );
+      }
+    },
+    [canManageHousehold, activeHouseholdId, runPersist]
+  );
+
+  // Family sharing & members
+  const inviteFamilyMember = useCallback(
+    (input: InviteInput): HouseholdInvite => {
+      const today = todayISO();
+      const expiry = new Date();
+      expiry.setDate(expiry.getDate() + 7);
+      const invite: HouseholdInvite = {
+        id: generateSecureId('inv'),
+        inviteeName: input.inviteeName.trim(),
+        email: input.email.trim().toLowerCase(),
+        relationship: input.relationship.trim() || 'Family',
+        role: input.role,
+        grantDriveAccess: input.grantDriveAccess,
+        inviteCode: generateInviteCode(),
+        status: 'pending',
+        createdAt: today,
+        createdBy: actorName,
+        expiresAt: expiry.toISOString().slice(0, 10),
+        note: input.note?.trim() || undefined,
+      };
+      if (canManageHousehold) {
+        setWorkspace((prev) => ({ ...prev, invites: [invite, ...prev.invites] }));
+        if (activeHouseholdId) {
+          runPersist(
+            createInviteInFirestore(
+              activeHouseholdId,
+              workspaceRef.current.household.name,
+              invite
+            ),
+            'Failed to create invitation in Firestore.'
+          );
+        }
+      }
+      return invite;
+    },
+    [actorName, canManageHousehold, activeHouseholdId, runPersist]
+  );
+
+  const revokeInvite = useCallback(
+    (inviteId: string) => {
+      if (!canManageHousehold) return;
+      const target = workspaceRef.current.invites.find((i) => i.id === inviteId);
+      setWorkspace((prev) => ({
+        ...prev,
+        invites: prev.invites.map((inv) =>
+          inv.id === inviteId ? { ...inv, status: 'revoked' } : inv
+        ),
+      }));
+      if (activeHouseholdId && target) {
+        runPersist(
+          revokeInviteInFirestore(activeHouseholdId, inviteId, target.inviteCode),
+          'Failed to revoke invitation.'
+        );
+      }
+    },
+    [canManageHousehold, activeHouseholdId, runPersist]
+  );
+
+  const simulateAcceptInvite = useCallback(
+    (inviteId: string) => {
+      if (!canManageHousehold || activeHouseholdId) return;
+      const today = todayISO();
+      setWorkspace((prev) => {
+        const inv = prev.invites.find((i) => i.id === inviteId);
+        if (!inv || inv.status !== 'pending') return prev;
+        const newLabelId = generateSecureId('own');
+        const newMember: HouseholdMember = {
+          uid: generateSecureId('uid'),
+          role: inv.role,
+          displayName: inv.inviteeName,
+          email: inv.email,
+          ownerLabelId: newLabelId,
+          relationship: inv.relationship,
+          status: 'active',
+          driveAccessGranted: inv.grantDriveAccess,
+          joinedAt: today,
+          lastActiveAt: today,
+        };
+        const nextMembers = [...prev.members, newMember];
+        return {
+          ...prev,
+          ownerLabels: [
+            ...prev.ownerLabels,
+            {
+              id: newLabelId,
+              name: inv.inviteeName.split(/\s+/)[0] || inv.inviteeName,
+              relationship: inv.relationship,
+              color: '#3A5A40',
+            },
+          ],
+          members: nextMembers,
+          invites: prev.invites.map((i) =>
+            i.id === inviteId ? { ...i, status: 'accepted' } : i
+          ),
+          household: {
+            ...prev.household,
+            drive: {
+              ...prev.household.drive,
+              sharedWithMemberCount: nextMembers.filter((m) => m.driveAccessGranted).length,
+            },
+          },
+        };
+      });
+    },
+    [canManageHousehold, activeHouseholdId]
+  );
+
+  const updateMemberRole = useCallback(
+    (uid: string, role: MemberRole) => {
+      if (!canManageHousehold) return;
+      const prev = workspaceRef.current;
+      const ownerCount = prev.members.filter((m) => m.role === 'owner').length;
+      const target = prev.members.find((m) => m.uid === uid);
+      if (!target) return;
+      if (target.role === 'owner' && role !== 'owner' && ownerCount <= 1) return;
+      setWorkspace((curr) => ({
+        ...curr,
+        members: curr.members.map((m) => (m.uid === uid ? { ...m, role } : m)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          updateMemberRoleInFirestore(activeHouseholdId, uid, role),
+          'Failed to update member role.'
+        );
+      }
+    },
+    [canManageHousehold, activeHouseholdId, runPersist]
+  );
+
+  const toggleMemberDriveAccess = useCallback(
+    (uid: string) => {
+      if (!canManageHousehold) return;
+      const prev = workspaceRef.current;
+      const target = prev.members.find((m) => m.uid === uid);
+      if (!target || target.role === 'owner') return;
+      const nextGranted = !target.driveAccessGranted;
+      const nextMembers = prev.members.map((m) =>
+        m.uid === uid ? { ...m, driveAccessGranted: nextGranted } : m
+      );
+      const nextDrive = {
+        ...prev.household.drive,
+        sharedWithMemberCount: nextMembers.filter((m) => m.driveAccessGranted).length,
+      };
+      setWorkspace((curr) => ({
+        ...curr,
+        members: nextMembers,
+        household: { ...curr.household, drive: nextDrive },
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          updateMemberDriveAccessInFirestore(activeHouseholdId, uid, nextGranted, nextDrive),
+          'Failed to update Google Drive sharing flag.'
+        );
+      }
+    },
+    [canManageHousehold, activeHouseholdId, runPersist]
+  );
+
+  const removeMember = useCallback(
+    (uid: string) => {
+      if (!canManageHousehold) return;
+      const prev = workspaceRef.current;
+      const target = prev.members.find((m) => m.uid === uid);
+      if (!target || target.role === 'owner') return;
+      const nextMembers = prev.members.filter((m) => m.uid !== uid);
+      const nextDrive = {
+        ...prev.household.drive,
+        sharedWithMemberCount: nextMembers.filter((m) => m.driveAccessGranted).length,
+      };
+      setWorkspace((curr) => ({
+        ...curr,
+        members: nextMembers,
+        household: { ...curr.household, drive: nextDrive },
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          removeMemberFromFirestore(activeHouseholdId, uid, nextDrive),
+          'Failed to remove member from household.'
+        );
+      }
+    },
+    [canManageHousehold, activeHouseholdId, runPersist]
+  );
+
+  // Loans CRUD
+  const createLoan = useCallback(
+    (input: NewLoanInput): Loan => {
+      const today = todayISO();
+      const loan: Loan = {
+        ...input,
+        id: generateSecureId('loan'),
+        flaggedForReview: input.flaggedForReview ?? false,
+        status: 'active',
+        createdAt: today,
+        createdBy: actorName,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      const initialEvent: LoanEvent = {
+        id: generateSecureId('lev'),
+        loanId: loan.id,
+        eventType: 'balance_update',
+        date: loan.lastBalanceUpdateDate || today,
+        amount: 0,
+        principalAfter: loan.outstandingPrincipal,
+        source: loan.lastBalanceSource || 'Initial entry',
+        notes: 'Initial recorded balance in Homefolio.',
+        createdBy: actorName,
+        createdAt: today,
+      };
+      if (canWrite) {
+        const { nextPolicies, changed } = syncLinksFromLoan(
+          workspaceRef.current.policies,
+          loan.id,
+          loan.linkedPolicyIds
+        );
+        setWorkspace((prev) => ({
+          ...prev,
+          loans: [loan, ...prev.loans],
+          loanEvents: [initialEvent, ...prev.loanEvents],
+          policies: nextPolicies,
+        }));
+        if (activeHouseholdId) {
+          runPersist(
+            Promise.all([
+              saveLoanDoc(activeHouseholdId, loan),
+              saveLoanEventDoc(activeHouseholdId, initialEvent),
+              ...changed.map((p) => savePolicyDoc(activeHouseholdId, p)),
+            ]),
+            'Failed to save new loan to Firestore.'
+          );
+        }
+      }
+      return loan;
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const updateLoan = useCallback(
+    (id: string, input: Partial<NewLoanInput> & { flaggedForReview?: boolean }) => {
+      if (!canWrite) return;
+      const today = todayISO();
+      const existing = workspaceRef.current.loans.find((l) => l.id === id);
+      if (!existing) return;
+      const updatedLoan: Loan = {
+        ...existing,
+        ...input,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      const policySync = input.linkedPolicyIds
+        ? syncLinksFromLoan(workspaceRef.current.policies, id, input.linkedPolicyIds)
+        : null;
+      setWorkspace((prev) => ({
+        ...prev,
+        loans: prev.loans.map((l) => (l.id === id ? updatedLoan : l)),
+        policies: policySync ? policySync.nextPolicies : prev.policies,
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          Promise.all([
+            saveLoanDoc(activeHouseholdId, updatedLoan),
+            ...(policySync ? policySync.changed.map((p) => savePolicyDoc(activeHouseholdId, p)) : []),
+          ]),
+          'Failed to update loan in Firestore.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const toggleArchiveLoan = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.loans.find((l) => l.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      const updatedLoan: Loan = {
+        ...existing,
+        status: existing.status === 'active' ? 'archived' : 'active',
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        loans: prev.loans.map((l) => (l.id === id ? updatedLoan : l)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveLoanDoc(activeHouseholdId, updatedLoan),
+          'Failed to update loan archive status.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const deleteLoan = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      const prev = workspaceRef.current;
+      const eventIds = prev.loanEvents.filter((e) => e.loanId === id).map((e) => e.id);
+      const changedPolicies = prev.policies
+        .filter((p) => p.linkedLoanIds.includes(id))
+        .map((p) => ({ ...p, linkedLoanIds: p.linkedLoanIds.filter((lid) => lid !== id) }));
+      const changedDocs = prev.documents
+        .filter((d) => d.links.some((lnk) => lnk.entityType === 'loan' && lnk.entityId === id))
+        .map((d) => ({
+          ...d,
+          links: d.links.filter((lnk) => !(lnk.entityType === 'loan' && lnk.entityId === id)),
+        }));
+
+      setWorkspace((curr) => ({
+        ...curr,
+        loans: curr.loans.filter((l) => l.id !== id),
+        loanEvents: curr.loanEvents.filter((e) => e.loanId !== id),
+        policies: curr.policies.map(
+          (p) => changedPolicies.find((cp) => cp.id === p.id) ?? p
+        ),
+        documents: curr.documents.map(
+          (d) => changedDocs.find((cd) => cd.id === d.id) ?? d
+        ),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          Promise.all([
+            deleteLoanDocs(activeHouseholdId, id, eventIds),
+            ...changedPolicies.map((p) => savePolicyDoc(activeHouseholdId, p)),
+            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d)),
+          ]),
+          'Failed to delete loan from Firestore.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
+  );
+
+  const addLoanEvent = useCallback(
+    (input: NewLoanEventInput) => {
+      if (!canWrite) return;
+      const today = todayISO();
+      const event: LoanEvent = {
+        ...input,
+        id: generateSecureId('lev'),
+        createdBy: actorName,
+        createdAt: today,
+      };
+      const existing = workspaceRef.current.loans.find((l) => l.id === input.loanId);
+      let updatedLoan: Loan | null = null;
+      if (existing) {
+        const isNewer = input.date >= existing.lastBalanceUpdateDate;
+        updatedLoan = {
+          ...existing,
+          outstandingPrincipal: isNewer ? input.principalAfter : existing.outstandingPrincipal,
+          interestRate:
+            input.interestRateAfter !== undefined && isNewer
+              ? input.interestRateAfter
+              : existing.interestRate,
+          lastBalanceUpdateDate: isNewer ? input.date : existing.lastBalanceUpdateDate,
+          lastBalanceSource: isNewer ? input.source : existing.lastBalanceSource,
+          flaggedForReview: false,
+          updatedAt: today,
+          updatedBy: actorName,
+        };
+      }
+      setWorkspace((prev) => ({
+        ...prev,
+        loanEvents: [event, ...prev.loanEvents],
+        loans: updatedLoan
+          ? prev.loans.map((l) => (l.id === input.loanId ? updatedLoan! : l))
+          : prev.loans,
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          Promise.all([
+            saveLoanEventDoc(activeHouseholdId, event),
+            ...(updatedLoan ? [saveLoanDoc(activeHouseholdId, updatedLoan)] : []),
+          ]),
+          'Failed to record loan balance update.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  // Insurance CRUD
+  const createPolicy = useCallback(
+    (input: NewPolicyInput): InsurancePolicy => {
+      const today = todayISO();
+      const policy: InsurancePolicy = {
+        ...input,
+        id: generateSecureId('pol'),
+        reviewNotes: [],
+        flaggedForReview: input.flaggedForReview ?? false,
+        status: 'active',
+        createdAt: today,
+        createdBy: actorName,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      if (canWrite) {
+        const { nextLoans, changed } = syncLinksFromPolicy(
+          workspaceRef.current.loans,
+          policy.id,
+          policy.linkedLoanIds
+        );
+        setWorkspace((prev) => ({
+          ...prev,
+          policies: [policy, ...prev.policies],
+          loans: nextLoans,
+        }));
+        if (activeHouseholdId) {
+          runPersist(
+            Promise.all([
+              savePolicyDoc(activeHouseholdId, policy),
+              ...changed.map((l) => saveLoanDoc(activeHouseholdId, l)),
+            ]),
+            'Failed to save insurance policy.'
+          );
+        }
+      }
+      return policy;
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const updatePolicy = useCallback(
+    (id: string, input: Partial<NewPolicyInput> & { flaggedForReview?: boolean }) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.policies.find((p) => p.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      const updated: InsurancePolicy = {
+        ...existing,
+        ...input,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      const loanSync = input.linkedLoanIds
+        ? syncLinksFromPolicy(workspaceRef.current.loans, id, input.linkedLoanIds)
+        : null;
+      setWorkspace((prev) => ({
+        ...prev,
+        policies: prev.policies.map((p) => (p.id === id ? updated : p)),
+        loans: loanSync ? loanSync.nextLoans : prev.loans,
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          Promise.all([
+            savePolicyDoc(activeHouseholdId, updated),
+            ...(loanSync ? loanSync.changed.map((l) => saveLoanDoc(activeHouseholdId, l)) : []),
+          ]),
+          'Failed to update insurance policy.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const toggleArchivePolicy = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.policies.find((p) => p.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      const updated: InsurancePolicy = {
+        ...existing,
+        status: existing.status === 'active' ? 'archived' : 'active',
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        policies: prev.policies.map((p) => (p.id === id ? updated : p)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          savePolicyDoc(activeHouseholdId, updated),
+          'Failed to update policy archive status.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const deletePolicy = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      const prev = workspaceRef.current;
+      const changedLoans = prev.loans
+        .filter((l) => l.linkedPolicyIds.includes(id))
+        .map((l) => ({ ...l, linkedPolicyIds: l.linkedPolicyIds.filter((pid) => pid !== id) }));
+      const changedDocs = prev.documents
+        .filter((d) =>
+          d.links.some((lnk) => lnk.entityType === 'insurance' && lnk.entityId === id)
+        )
+        .map((d) => ({
+          ...d,
+          links: d.links.filter(
+            (lnk) => !(lnk.entityType === 'insurance' && lnk.entityId === id)
+          ),
+        }));
+      setWorkspace((curr) => ({
+        ...curr,
+        policies: curr.policies.filter((p) => p.id !== id),
+        loans: curr.loans.map((l) => changedLoans.find((cl) => cl.id === l.id) ?? l),
+        documents: curr.documents.map((d) => changedDocs.find((cd) => cd.id === d.id) ?? d),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          Promise.all([
+            deletePolicyDoc(activeHouseholdId, id),
+            ...changedLoans.map((l) => saveLoanDoc(activeHouseholdId, l)),
+            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d)),
+          ]),
+          'Failed to delete policy from Firestore.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
+  );
+
+  const recordPolicyReview = useCallback(
+    (policyId: string, note: string, clearFlag = true) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.policies.find((p) => p.id === policyId);
+      if (!existing) return;
+      const today = todayISO();
+      const updated: InsurancePolicy = {
+        ...existing,
+        lastReviewedDate: today,
+        flaggedForReview: clearFlag ? false : existing.flaggedForReview,
+        reviewNotes: [
+          {
+            id: generateSecureId('prn'),
+            date: today,
+            note: note.trim(),
+            reviewedBy: actorName,
+          },
+          ...existing.reviewNotes,
+        ],
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        policies: prev.policies.map((p) => (p.id === policyId ? updated : p)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          savePolicyDoc(activeHouseholdId, updated),
+          'Failed to save policy review note.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  // Investments CRUD
+  const createInvestment = useCallback(
+    (input: NewInvestmentInput): Investment => {
+      const today = todayISO();
+      const inv: Investment = {
+        ...input,
+        id: generateSecureId('inv'),
+        flaggedForReview: input.flaggedForReview ?? false,
+        status: 'active',
+        createdAt: today,
+        createdBy: actorName,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      const firstSnapshot: InvestmentSnapshot = {
+        id: generateSecureId('snap'),
+        investmentId: inv.id,
+        date: inv.valuationDate || today,
+        investedAmount: inv.investedAmount,
+        currentValue: inv.currentValue,
+        units: inv.units,
+        source: inv.valuationSource || 'Initial manual entry',
+        notes: 'Initial recorded valuation snapshot.',
+        createdBy: actorName,
+        createdAt: today,
+      };
+      if (canWrite) {
+        setWorkspace((prev) => ({
+          ...prev,
+          investments: [inv, ...prev.investments],
+          investmentSnapshots: [firstSnapshot, ...prev.investmentSnapshots],
+        }));
+        if (activeHouseholdId) {
+          runPersist(
+            Promise.all([
+              saveInvestmentDoc(activeHouseholdId, inv),
+              saveInvestmentSnapshotDoc(activeHouseholdId, firstSnapshot),
+            ]),
+            'Failed to save investment.'
+          );
+        }
+      }
+      return inv;
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const updateInvestment = useCallback(
+    (id: string, input: Partial<NewInvestmentInput> & { flaggedForReview?: boolean }) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.investments.find((i) => i.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      const updated: Investment = {
+        ...existing,
+        ...input,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        investments: prev.investments.map((i) => (i.id === id ? updated : i)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveInvestmentDoc(activeHouseholdId, updated),
+          'Failed to update investment.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const toggleArchiveInvestment = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.investments.find((i) => i.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      const updated: Investment = {
+        ...existing,
+        status: existing.status === 'active' ? 'archived' : 'active',
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        investments: prev.investments.map((i) => (i.id === id ? updated : i)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveInvestmentDoc(activeHouseholdId, updated),
+          'Failed to update investment status.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const deleteInvestment = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      const prev = workspaceRef.current;
+      const snapIds = prev.investmentSnapshots
+        .filter((s) => s.investmentId === id)
+        .map((s) => s.id);
+      const changedDocs = prev.documents
+        .filter((d) =>
+          d.links.some((lnk) => lnk.entityType === 'investment' && lnk.entityId === id)
+        )
+        .map((d) => ({
+          ...d,
+          links: d.links.filter(
+            (lnk) => !(lnk.entityType === 'investment' && lnk.entityId === id)
+          ),
+        }));
+      setWorkspace((curr) => ({
+        ...curr,
+        investments: curr.investments.filter((i) => i.id !== id),
+        investmentSnapshots: curr.investmentSnapshots.filter((s) => s.investmentId !== id),
+        documents: curr.documents.map((d) => changedDocs.find((cd) => cd.id === d.id) ?? d),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          Promise.all([
+            deleteInvestmentDocs(activeHouseholdId, id, snapIds),
+            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d)),
+          ]),
+          'Failed to delete investment from Firestore.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
+  );
+
+  const addInvestmentSnapshot = useCallback(
+    (input: NewSnapshotInput) => {
+      if (!canWrite) return;
+      const today = todayISO();
+      const snapshot: InvestmentSnapshot = {
+        ...input,
+        id: generateSecureId('snap'),
+        createdBy: actorName,
+        createdAt: today,
+      };
+      const nextSnapshots = [snapshot, ...workspaceRef.current.investmentSnapshots];
+      const latest = nextSnapshots
+        .filter((s) => s.investmentId === input.investmentId)
+        .sort((a, b) => b.date.localeCompare(a.date))[0];
+      const existing = workspaceRef.current.investments.find(
+        (i) => i.id === input.investmentId
+      );
+      const updatedInv: Investment | null =
+        existing && latest
+          ? {
+              ...existing,
+              currentValue: latest.currentValue,
+              investedAmount: latest.investedAmount,
+              units: latest.units ?? existing.units,
+              valuationDate: latest.date,
+              valuationSource: latest.source,
+              flaggedForReview: false,
+              updatedAt: today,
+              updatedBy: actorName,
+            }
+          : null;
+
+      setWorkspace((prev) => ({
+        ...prev,
+        investmentSnapshots: nextSnapshots,
+        investments: updatedInv
+          ? prev.investments.map((i) => (i.id === input.investmentId ? updatedInv : i))
+          : prev.investments,
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          Promise.all([
+            saveInvestmentSnapshotDoc(activeHouseholdId, snapshot),
+            ...(updatedInv ? [saveInvestmentDoc(activeHouseholdId, updatedInv)] : []),
+          ]),
+          'Failed to save valuation snapshot.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  // Documents CRUD (metadata in Firestore; binary files wired with Google Drive later)
+  const addDocument = useCallback(
+    (input: NewDocumentInput): HouseholdDocument => {
+      const today = todayISO();
+      const docItem: HouseholdDocument = {
+        ...input,
+        id: generateSecureId('doc'),
+        uploadedAt: today,
+        createdAt: today,
+        createdBy: actorName,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      if (input.localPreviewUrl) {
+        activeBlobUrlsRef.current.add(input.localPreviewUrl);
+        localDocPreviewMapRef.current.set(docItem.id, input.localPreviewUrl);
+      }
+      if (canWrite) {
+        setWorkspace((prev) => ({
+          ...prev,
+          documents: [docItem, ...prev.documents],
+        }));
+        if (activeHouseholdId) {
+          runPersist(
+            saveDocumentMeta(activeHouseholdId, docItem),
+            'Failed to save document metadata to Firestore.'
+          );
+        }
+      }
+      return docItem;
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const replaceDocumentFile = useCallback(
+    (
+      id: string,
+      fileMeta: {
+        fileName: string;
+        driveFileId: string;
+        mimeType: string;
+        fileSizeBytes: number;
+        localPreviewUrl?: string;
+      }
+    ) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.documents.find((d) => d.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      if (existing.localPreviewUrl) {
+        URL.revokeObjectURL(existing.localPreviewUrl);
+        activeBlobUrlsRef.current.delete(existing.localPreviewUrl);
+        localDocPreviewMapRef.current.delete(id);
+      }
+      if (fileMeta.localPreviewUrl) {
+        activeBlobUrlsRef.current.add(fileMeta.localPreviewUrl);
+        localDocPreviewMapRef.current.set(id, fileMeta.localPreviewUrl);
+      }
+      const updated: HouseholdDocument = {
+        ...existing,
+        ...fileMeta,
+        syncStatus: fileMeta.localPreviewUrl ? 'local_session' : 'synced_preview',
+        uploadedAt: today,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => (d.id === id ? updated : d)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveDocumentMeta(activeHouseholdId, updated),
+          'Failed to update document metadata.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const updateDocumentLinks = useCallback(
+    (id: string, links: DocumentLink[]) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.documents.find((d) => d.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      const updated: HouseholdDocument = {
+        ...existing,
+        links,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => (d.id === id ? updated : d)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveDocumentMeta(activeHouseholdId, updated),
+          'Failed to update document links.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const deleteDocument = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      const target = workspaceRef.current.documents.find((d) => d.id === id);
+      if (target?.localPreviewUrl) {
+        URL.revokeObjectURL(target.localPreviewUrl);
+        activeBlobUrlsRef.current.delete(target.localPreviewUrl);
+        localDocPreviewMapRef.current.delete(id);
+      }
+      setWorkspace((prev) => ({
+        ...prev,
+        documents: prev.documents.filter((d) => d.id !== id),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          deleteDocumentMeta(activeHouseholdId, id),
+          'Failed to delete document metadata.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
+  );
+
+  // Reminders
+  const addReminder = useCallback(
+    (input: NewReminderInput): Reminder => {
+      const today = todayISO();
+      const reminder: Reminder = {
+        ...input,
+        id: generateSecureId('rem'),
+        status: 'open',
+        createdBy: actorName,
+        createdAt: today,
+      };
+      if (canWrite) {
+        setWorkspace((prev) => ({ ...prev, reminders: [reminder, ...prev.reminders] }));
+        if (activeHouseholdId) {
+          runPersist(
+            saveReminderDoc(activeHouseholdId, reminder),
+            'Failed to save reminder.'
+          );
+        }
+      }
+      return reminder;
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const toggleReminderComplete = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.reminders.find((r) => r.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      const nextDone = existing.status === 'open';
+      const updated: Reminder = {
+        ...existing,
+        status: nextDone ? 'completed' : 'open',
+        completedAt: nextDone ? today : undefined,
+        completedBy: nextDone ? actorName : undefined,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((r) => (r.id === id ? updated : r)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveReminderDoc(activeHouseholdId, updated),
+          'Failed to update reminder.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const deleteReminder = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: prev.reminders.filter((r) => r.id !== id),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          deleteReminderDoc(activeHouseholdId, id),
+          'Failed to delete reminder.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
+  );
+
+  // Contacts
+  const addContact = useCallback(
+    (input: NewContactInput) => {
+      if (!canWrite) return;
+      const today = todayISO();
+      const contact: EmergencyContact = {
+        ...input,
+        id: generateSecureId('con'),
+        createdAt: today,
+        createdBy: actorName,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({ ...prev, contacts: [...prev.contacts, contact] }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveContactDoc(activeHouseholdId, contact),
+          'Failed to save emergency contact.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const updateContact = useCallback(
+    (id: string, input: Partial<NewContactInput>) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.contacts.find((c) => c.id === id);
+      if (!existing) return;
+      const today = todayISO();
+      const updated: EmergencyContact = {
+        ...existing,
+        ...input,
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        contacts: prev.contacts.map((c) => (c.id === id ? updated : c)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveContactDoc(activeHouseholdId, updated),
+          'Failed to update emergency contact.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const deleteContact = useCallback(
+    (id: string) => {
+      if (!canWrite) return;
+      setWorkspace((prev) => ({
+        ...prev,
+        contacts: prev.contacts.filter((c) => c.id !== id),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          deleteContactDoc(activeHouseholdId, id),
+          'Failed to delete emergency contact.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
+  );
+
+  const clearAllHouseholdRecords = useCallback(() => {
+    if (!canManageHousehold) return;
+    revokeAllBlobUrls();
+    setWorkspace((prev) => ({
+      ...prev,
+      household: { ...prev.household, isSampleData: false },
+      loans: [],
+      loanEvents: [],
+      policies: [],
+      investments: [],
+      investmentSnapshots: [],
+      documents: [],
+      reminders: [],
+      contacts: [],
+    }));
+    if (activeHouseholdId) {
+      runPersist(
+        clearFinancialCollectionsInFirestore(activeHouseholdId),
+        'Failed to clear records in Firestore.'
+      );
+    }
+  }, [canManageHousehold, revokeAllBlobUrls, activeHouseholdId, runPersist]);
+
+  const ownerMap = useMemo(
+    () => new Map(workspace.ownerLabels.map((o) => [o.id, o])),
+    [workspace.ownerLabels]
+  );
+
+  const getOwnerLabel = useCallback(
+    (id: string) => ownerMap.get(id),
+    [ownerMap]
+  );
+
+  const value: HouseholdContextValue = {
+    authMode,
+    authChecking,
+    authBusy,
+    authError,
+    clearAuthError,
+    syncError,
+    clearSyncError,
+    authUser,
+    isLiveFirestore,
+    workspace,
+    currentMember,
+    canWrite,
+    canManageHousehold,
+    signInWithGoogle,
+    finishFirstTimeProfile,
+    acceptInviteCode,
+    startOnboarding,
+    switchActiveMember,
+    resetSampleData,
+    signOut,
+    updateHouseholdMeta,
+    updateSettings,
+    markHouseholdReviewed,
+    updateEmergencyNote,
+    markEmergencyReviewed,
+    addOwnerLabel,
+    removeOwnerLabel,
+    inviteFamilyMember,
+    revokeInvite,
+    simulateAcceptInvite,
+    updateMemberRole,
+    toggleMemberDriveAccess,
+    removeMember,
+    createLoan,
+    updateLoan,
+    toggleArchiveLoan,
+    deleteLoan,
+    addLoanEvent,
+    createPolicy,
+    updatePolicy,
+    toggleArchivePolicy,
+    deletePolicy,
+    recordPolicyReview,
+    createInvestment,
+    updateInvestment,
+    toggleArchiveInvestment,
+    deleteInvestment,
+    addInvestmentSnapshot,
+    addDocument,
+    replaceDocumentFile,
+    updateDocumentLinks,
+    deleteDocument,
+    addReminder,
+    toggleReminderComplete,
+    deleteReminder,
+    addContact,
+    updateContact,
+    deleteContact,
+    clearAllHouseholdRecords,
+    getOwnerLabel,
+  };
+
+  return (
+    <HouseholdContext.Provider value={value}>
+      {children}
+    </HouseholdContext.Provider>
+  );
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useHousehold(): HouseholdContextValue {
+  const ctx = useContext(HouseholdContext);
+  if (!ctx) {
+    throw new Error('useHousehold must be used within HouseholdProvider');
+  }
+  return ctx;
+}

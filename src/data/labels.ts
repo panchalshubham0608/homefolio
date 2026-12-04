@@ -1,0 +1,145 @@
+import type {
+  AssetClass,
+  ContributionFrequency,
+  DocumentCategory,
+  InsuranceType,
+  LoanEventType,
+  LoanType,
+  MemberRole,
+  PremiumFrequency,
+  RateType,
+  ReminderRecurrence,
+  ReminderType,
+} from '../types/finance';
+
+export const LOAN_TYPE_LABELS: Record<LoanType, string> = {
+  home: 'Home Loan',
+  top_up: 'Top-up Loan',
+  vehicle: 'Vehicle Loan',
+  education: 'Education Loan',
+  personal: 'Personal Loan',
+  gold: 'Gold Loan',
+  other: 'Other Loan',
+};
+
+export const RATE_TYPE_LABELS: Record<RateType, string> = {
+  floating: 'Floating',
+  fixed: 'Fixed',
+  hybrid: 'Hybrid',
+};
+
+export const LOAN_EVENT_LABELS: Record<LoanEventType, string> = {
+  balance_update: 'Balance update',
+  prepayment: 'Prepayment',
+  emi_recorded: 'EMI recorded',
+  rate_revision: 'Rate revision',
+};
+
+export const INSURANCE_TYPE_LABELS: Record<InsuranceType, string> = {
+  life: 'Term / Life',
+  health: 'Health',
+  loan_linked: 'Loan Cover',
+  employer_group: 'Employer Group',
+  accident_disability: 'Accident / Disability',
+  vehicle: 'Vehicle',
+  home: 'Home / Property',
+  other: 'Other',
+};
+
+export const PREMIUM_FREQUENCY_LABELS: Record<PremiumFrequency, string> = {
+  monthly: 'Monthly',
+  quarterly: 'Quarterly',
+  half_yearly: 'Half-yearly',
+  annual: 'Annual',
+  single: 'Single premium',
+  employer_paid: 'Employer-paid',
+};
+
+export const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
+  mutual_fund: 'Mutual Funds',
+  stocks_etf: 'Stocks & ETFs',
+  epf_vpf: 'EPF / VPF',
+  ppf: 'PPF',
+  ssy: 'SSY',
+  nps: 'NPS',
+  fixed_deposit: 'Fixed Deposits',
+  gold: 'Gold / SGB',
+  other: 'Other',
+};
+
+export const ASSET_CLASS_COLORS: Record<AssetClass, string> = {
+  mutual_fund: '#0F5C4D',
+  stocks_etf: '#1D5B79',
+  epf_vpf: '#2E7D6F',
+  ppf: '#4B8B7C',
+  ssy: '#7A68A6',
+  nps: '#3B6E8C',
+  fixed_deposit: '#B6852A',
+  gold: '#D4A12A',
+  other: '#737D7A',
+};
+
+export const CONTRIBUTION_FREQ_LABELS: Record<ContributionFrequency, string> = {
+  none: 'No recurring contribution',
+  monthly: 'Monthly SIP / contribution',
+  quarterly: 'Quarterly',
+  annual: 'Annual',
+  irregular: 'As available',
+};
+
+export const DOCUMENT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
+  policy_document: 'Policy Document',
+  sanction_letter: 'Sanction Letter',
+  loan_statement: 'Loan Statement',
+  amortisation_schedule: 'Amortisation Schedule',
+  investment_statement: 'Investment Statement',
+  claim_instructions: 'Claim Instructions',
+  identity_kyc: 'Identity / KYC Ref',
+  other: 'Other',
+};
+
+export const DRIVE_FOLDERS = [
+  '/Homefolio Vault/Loans',
+  '/Homefolio Vault/Insurance',
+  '/Homefolio Vault/Investments',
+  '/Homefolio Vault/Claims & Guides',
+  '/Homefolio Vault/Identity & General',
+] as const;
+
+export const REMINDER_TYPE_LABELS: Record<ReminderType, string> = {
+  emi_due: 'EMI due',
+  premium_due: 'Premium due',
+  policy_expiry: 'Policy expiry',
+  renewal: 'Renewal',
+  maturity: 'Maturity',
+  record_review: 'Record review',
+};
+
+export const REMINDER_RECURRENCE_LABELS: Record<ReminderRecurrence, string> = {
+  once: 'One-time',
+  monthly: 'Monthly',
+  quarterly: 'Quarterly',
+  half_yearly: 'Half-yearly',
+  annual: 'Annual',
+};
+
+export const MEMBER_ROLE_LABELS: Record<MemberRole, string> = {
+  owner: 'Owner',
+  member: 'Member',
+  viewer: 'Viewer',
+};
+
+export const MEMBER_ROLE_DESCRIPTIONS: Record<MemberRole, string> = {
+  owner: 'Full read/write access, member invites, role management, Drive sharing and export.',
+  member: 'Read & write access to shared household records, reminders and Drive vault files.',
+  viewer: 'Read-only access to household records and the Emergency Guide (ideal for parents or trusted family).',
+};
+
+export const OWNER_SWATCHES = [
+  '#0F5C4D',
+  '#1D5B79',
+  '#7A5C2E',
+  '#6B4E71',
+  '#3A5A40',
+  '#8C4A3B',
+] as const;

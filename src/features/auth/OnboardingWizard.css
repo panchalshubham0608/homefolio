@@ -1,0 +1,229 @@
+.onboarding-page {
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse 65% 40% at 50% 0%, rgba(15, 92, 77, 0.07), transparent 70%),
+    var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
+.onboarding-top {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 1.02rem;
+  color: var(--ink-primary);
+  letter-spacing: -0.02em;
+}
+
+.onboarding-brand img {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.onboarding-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 16px 48px;
+}
+
+.onboarding-card {
+  width: min(440px, 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  animation: popIn 180ms var(--ease-out);
+}
+
+.onboarding-body {
+  padding: 30px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.onboarding-step-title {
+  font-size: 1.42rem;
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+}
+
+.onboarding-step-desc {
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+  margin-top: 5px;
+  line-height: 1.55;
+}
+
+.google-auth-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 48px;
+  width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink-primary);
+  font-size: 0.94rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+  transition: background 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.google-auth-btn:hover:not(:disabled) {
+  background: #f8f8f5;
+  border-color: var(--ink-muted);
+  box-shadow: var(--shadow-sm);
+}
+
+.signed-in-account {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+}
+
+.signed-in-account-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.signed-in-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--brand-ink);
+}
+
+.signed-in-email {
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.household-ready-chip {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  background: #faf9f5;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 11px 13px;
+}
+
+.household-ready-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--brand);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.household-ready-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  display: block;
+  line-height: 1.25;
+}
+
+.household-ready-sub {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  display: block;
+}
+
+.invite-code-input {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.onboarding-alt-link {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  text-align: center;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.onboarding-alt-link button {
+  border: none;
+  background: transparent;
+  color: var(--brand);
+  font-weight: 600;
+  padding: 8px 3px 0;
+}
+
+.onboarding-alt-link button:hover {
+  text-decoration: underline;
+}
+
+.onboarding-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.auth-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--brand);
+  animation: spin 650ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 540px) {
+  .onboarding-top {
+    padding: 16px;
+  }
+  .onboarding-body {
+    padding: 24px 20px;
+  }
+}

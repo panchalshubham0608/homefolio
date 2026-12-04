@@ -1,0 +1,68 @@
+.emergency-note-box {
+  background: #fffaf9;
+  border: 1px solid var(--status-danger-border);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+}
+
+.emergency-note-text {
+  white-space: pre-line;
+  font-size: 0.92rem;
+  line-height: 1.68;
+  color: var(--ink-primary);
+}
+
+.emergency-contact-card {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: #faf9f5;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.emergency-contact-role {
+  font-size: 0.77rem;
+  color: var(--ink-muted);
+}
+
+.emergency-contact-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 4px;
+  font-size: 0.82rem;
+}
+
+.emergency-item-row {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.emergency-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px 16px;
+  font-size: 0.81rem;
+  margin-top: 4px;
+}
+
+.emergency-drive-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  color: var(--brand-ink);
+  background: var(--brand-soft);
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+}
+
+@media (max-width: 640px) {
+  .emergency-item-row {
+    padding: 12px 14px;
+  }
+}
