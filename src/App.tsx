@@ -5,6 +5,10 @@ import { AppShell, type QuickAddAction } from './components/layout/AppShell';
 import { GlobalSearchModal } from './components/layout/GlobalSearchModal';
 import { ShareHouseholdModal } from './components/sharing/ShareHouseholdModal';
 import { Button } from './components/ui/Button';
+import {
+  AppLoadingScreen,
+  PageLoadingSkeleton,
+} from './components/ui/LoadingScreen';
 import { NoticeBanner } from './components/ui/NoticeBanner';
 import { SignInScreen } from './features/auth/SignInScreen';
 import { DashboardView } from './features/dashboard/DashboardView';
@@ -41,18 +45,6 @@ const SettingsView = lazy(() =>
   import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
 
-function RouteFallback() {
-  return (
-    <div
-      className="text-muted"
-      style={{ padding: '48px 16px', textAlign: 'center', fontSize: '0.88rem' }}
-      role="status"
-    >
-      Loading…
-    </div>
-  );
-}
-
 function HomefolioRouter() {
   const { authMode, authChecking, authUser, vaultStatus, syncError, clearSyncError } =
     useHousehold();
@@ -63,21 +55,7 @@ function HomefolioRouter() {
   const [quickAdd, setQuickAdd] = useState<QuickAddAction | null>(null);
 
   if (authChecking) {
-    return (
-      <div
-        style={{
-          minHeight: '100dvh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--ink-muted)',
-          fontSize: '0.9rem',
-        }}
-        role="status"
-      >
-        Loading Homefolio…
-      </div>
-    );
+    return <AppLoadingScreen message="Opening your family workspace…" />;
   }
 
   if (authMode === 'signed_out') {
@@ -86,19 +64,19 @@ function HomefolioRouter() {
 
   if (authMode === 'onboarding') {
     return (
-      <Suspense fallback={<RouteFallback />}>
+      <Suspense fallback={<AppLoadingScreen message="Preparing setup…" />}>
         <OnboardingWizard key={authUser?.uid ?? 'setup'} />
       </Suspense>
     );
   }
 
-  if (
-    vaultStatus === 'loading' ||
-    vaultStatus === 'needs_setup' ||
-    vaultStatus === 'locked'
-  ) {
+  if (vaultStatus === 'loading') {
+    return <AppLoadingScreen message="Checking household vault…" />;
+  }
+
+  if (vaultStatus === 'needs_setup' || vaultStatus === 'locked') {
     return (
-      <Suspense fallback={<RouteFallback />}>
+      <Suspense fallback={<AppLoadingScreen message="Checking household vault…" />}>
         <VaultGateScreen />
       </Suspense>
     );
@@ -127,7 +105,7 @@ function HomefolioRouter() {
           </NoticeBanner>
         ) : null}
 
-        <Suspense fallback={<RouteFallback />}>
+        <Suspense fallback={<PageLoadingSkeleton />}>
           {route.page === 'overview' ? (
             <DashboardView
               onNavigate={navigate}

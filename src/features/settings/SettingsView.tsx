@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Edit3,
+  Fingerprint,
   FolderLock,
   KeyRound,
   Lock,
@@ -22,6 +23,7 @@ import { useHousehold } from '../../context/HouseholdContext';
 import { MEMBER_ROLE_LABELS } from '../../data/labels';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { validateVaultPassphrase } from '../../services/vaultCrypto';
+import { suggestPasskeyDeviceLabel } from '../../services/vaultPasskey';
 import type {
   AppRoute,
   EmergencyContact,
@@ -68,8 +70,15 @@ export function SettingsView({
     vaultError,
     clearVaultError,
     unencryptedRecordCount,
+    passkeySupported,
+    householdPasskeys,
+    passkeyEnrollment,
     lockVault,
     changeVaultPassphrase,
+    preparePasskeyEnrollment,
+    runPasskeyEnrollmentStep,
+    cancelPasskeyEnrollment,
+    removeHouseholdPasskey,
     encryptLegacyRecords,
     workspace,
     currentMember,
@@ -110,6 +119,11 @@ export function SettingsView({
   const [confirmNextPassInput, setConfirmNextPassInput] = useState('');
   const [passLocalError, setPassLocalError] = useState('');
   const [vaultBannerMsg, setVaultBannerMsg] = useState('');
+
+  const [addPasskeyModalOpen, setAddPasskeyModalOpen] = useState(false);
+  const [passkeyLabelInput, setPasskeyLabelInput] = useState('');
+  const [passkeyVerifyPassInput, setPasskeyVerifyPassInput] = useState('');
+  const [passkeyLocalError, setPasskeyLocalError] = useState('');
 
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
   const [memberToRemove, setMemberToRemove] = useState<HouseholdMember | null>(null);
@@ -554,7 +568,69 @@ export function SettingsView({
                           </>
                         )}
                       </Button>
-                      {canManageHousehold ? (
+                      <div className="settings-row">
+                  <div className="settings-row-main settings-row-body">
+                    <strong style={{ fontSize: '0.88rem' }}>
+                      Passkey quick unlock
+                    </strong>
+                    <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                      {passkeySupported
+                        ? 'Unlock with Face ID, Touch ID, or device passkey synced across your devices via iCloud Keychain or Google Password Manager.'
+                        : 'Passkey unlock requires a modern browser over HTTPS (or localhost).'}
+                    </div>
+                    {householdPasskeys.length > 0 ? (
+                      <div className="settings-passkey-list">
+                        {householdPasskeys.map((pk) => (
+                          <div key={pk.credentialId} className="settings-passkey-item">
+                            <span className="settings-passkey-icon" aria-hidden="true">
+                              <Fingerprint size={14} />
+                            </span>
+                            <div className="settings-passkey-meta">
+                              <span className="settings-passkey-label">{pk.label}</span>
+                              <span className="settings-passkey-date">
+                                Added {formatDate(pk.createdAt)}
+                              </span>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Remove ${pk.label}`}
+                              disabled={vaultBusy}
+                              onClick={() => {
+                                void removeHouseholdPasskey(pk.credentialId).then((ok) => {
+                                  if (ok) {
+                                    setVaultBannerMsg(`Removed passkey "${pk.label}".`);
+                                  }
+                                });
+                              }}
+                            >
+                              <Trash2 size={14} className="text-danger" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                  {passkeySupported ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="settings-row-action-single"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        setPasskeyLocalError('');
+                        clearVaultError();
+                        setPasskeyLabelInput(suggestPasskeyDeviceLabel());
+                        setPasskeyVerifyPassInput('');
+                        setAddPasskeyModalOpen(true);
+                      }}
+                    >
+                      <Fingerprint size={14} /> Add passkey
+                    </Button>
+                  ) : null}
+                </div>
+
+                {canManageHousehold ? (
                         <Button
                           variant="danger-soft"
                           size="sm"
@@ -803,6 +879,68 @@ export function SettingsView({
                   </Button>
                 </div>
 
+                <div className="settings-row">
+                  <div className="settings-row-main settings-row-body">
+                    <strong style={{ fontSize: '0.88rem' }}>
+                      Passkey quick unlock
+                    </strong>
+                    <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                      {passkeySupported
+                        ? 'Unlock with Face ID, Touch ID, or device passkey synced across your devices via iCloud Keychain or Google Password Manager.'
+                        : 'Passkey unlock requires a modern browser over HTTPS (or localhost).'}
+                    </div>
+                    {householdPasskeys.length > 0 ? (
+                      <div className="settings-passkey-list">
+                        {householdPasskeys.map((pk) => (
+                          <div key={pk.credentialId} className="settings-passkey-item">
+                            <span className="settings-passkey-icon" aria-hidden="true">
+                              <Fingerprint size={14} />
+                            </span>
+                            <div className="settings-passkey-meta">
+                              <span className="settings-passkey-label">{pk.label}</span>
+                              <span className="settings-passkey-date">
+                                Added {formatDate(pk.createdAt)}
+                              </span>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Remove ${pk.label}`}
+                              disabled={vaultBusy}
+                              onClick={() => {
+                                void removeHouseholdPasskey(pk.credentialId).then((ok) => {
+                                  if (ok) {
+                                    setVaultBannerMsg(`Removed passkey "${pk.label}".`);
+                                  }
+                                });
+                              }}
+                            >
+                              <Trash2 size={14} className="text-danger" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                  {passkeySupported ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="settings-row-action-single"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        setPasskeyLocalError('');
+                        clearVaultError();
+                        setPasskeyLabelInput(suggestPasskeyDeviceLabel());
+                        setPasskeyVerifyPassInput('');
+                        setAddPasskeyModalOpen(true);
+                      }}
+                    >
+                      <Fingerprint size={14} /> Add passkey
+                    </Button>
+                  ) : null}
+                </div>
+
                 {canManageHousehold ? (
                   <div className="settings-row">
                     <div className="settings-row-main settings-row-body">
@@ -1031,6 +1169,160 @@ export function SettingsView({
             autoFocus
           />
         </form>
+      </Modal>
+
+      <Modal
+        open={addPasskeyModalOpen}
+        onClose={() => {
+          setPasskeyLocalError('');
+          cancelPasskeyEnrollment();
+          setAddPasskeyModalOpen(false);
+        }}
+        title={
+          passkeyEnrollment?.source === 'settings'
+            ? passkeyEnrollment.stage === 'verify'
+              ? 'Verify Passkey (Step 2 of 2)'
+              : 'Create Synced Passkey'
+            : 'Add Passkey Quick Unlock'
+        }
+        subtitle="Uses WebAuthn PRF so your passkey syncs across devices while Firestore stores only an encrypted key wrapper."
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setPasskeyLocalError('');
+                cancelPasskeyEnrollment();
+                setAddPasskeyModalOpen(false);
+              }}
+              disabled={vaultBusy}
+            >
+              Cancel
+            </Button>
+            {passkeyEnrollment?.source === 'settings' ? (
+              <Button
+                variant="primary"
+                type="button"
+                disabled={vaultBusy}
+                onClick={() => {
+                  setPasskeyLocalError('');
+                  clearVaultError();
+                  void runPasskeyEnrollmentStep().then((outcome) => {
+                    if (outcome === 'done') {
+                      setPasskeyVerifyPassInput('');
+                      setAddPasskeyModalOpen(false);
+                      setVaultBannerMsg(
+                        'Passkey quick unlock enabled and synced for this household.'
+                      );
+                    }
+                  });
+                }}
+              >
+                <Fingerprint size={15} />
+                {vaultBusy
+                  ? passkeyEnrollment.stage === 'verify'
+                    ? 'Verifying passkey…'
+                    : 'Waiting for passkey…'
+                  : passkeyEnrollment.stage === 'verify'
+                    ? 'Verify Passkey'
+                    : 'Create Passkey'}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                type="submit"
+                form="settings-add-passkey-form"
+                disabled={vaultBusy}
+              >
+                {vaultBusy ? 'Verifying…' : 'Continue'}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {passkeyEnrollment?.source === 'settings' ? (
+          <div className="form-stack">
+            <NoticeBanner tone="info">
+              {passkeyEnrollment.stage === 'verify' ? (
+                <>
+                  Passkey created for <strong>{passkeyEnrollment.label}</strong>. Tap{' '}
+                  <strong>Verify Passkey</strong> once more so your device can complete
+                  PRF key derivation.
+                </>
+              ) : (
+                <>
+                  Passphrase verified for <strong>{passkeyEnrollment.label}</strong>. Tap{' '}
+                  <strong>Create Passkey</strong> to register with Face ID, Touch ID, or
+                  device lock.
+                </>
+              )}
+            </NoticeBanner>
+            {passkeyLocalError || vaultError ? (
+              <span className="field-error" role="alert">
+                {passkeyLocalError || vaultError}
+              </span>
+            ) : null}
+          </div>
+        ) : (
+          <form
+            id="settings-add-passkey-form"
+            className="form-stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setPasskeyLocalError('');
+              clearVaultError();
+              if (!passkeyVerifyPassInput) {
+                setPasskeyLocalError(
+                  'Enter your current vault passphrase to authorize this passkey.'
+                );
+                return;
+              }
+              void preparePasskeyEnrollment(
+                passkeyVerifyPassInput,
+                passkeyLabelInput
+              ).then((ok) => {
+                if (ok) {
+                  setPasskeyVerifyPassInput('');
+                }
+              });
+            }}
+            noValidate
+          >
+            <input
+              type="text"
+              name="username"
+              autoComplete="username"
+              value={`homefolio-vault:${workspace.household.id}`}
+              readOnly
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+            />
+            <TextField
+              id="settings-passkey-label"
+              label="Passkey name"
+              placeholder="e.g. iPhone · Safari or MacBook"
+              value={passkeyLabelInput}
+              onChange={(e) => setPasskeyLabelInput(e.target.value)}
+              disabled={vaultBusy}
+            />
+            <TextField
+              id="settings-passkey-verify"
+              label="Current vault passphrase"
+              type="password"
+              autoComplete="current-password"
+              required
+              placeholder="Confirm your household vault passphrase"
+              value={passkeyVerifyPassInput}
+              onChange={(e) => setPasskeyVerifyPassInput(e.target.value)}
+              disabled={vaultBusy}
+              autoFocus
+              error={passkeyLocalError || vaultError || undefined}
+              help="Required once to unlock your key before creating the passkey."
+            />
+          </form>
+        )}
       </Modal>
 
       <Modal

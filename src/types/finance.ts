@@ -93,6 +93,18 @@ export interface WrappedKeySlot {
   iterations: number;
 }
 
+export interface PasskeyWrappedSlot {
+  credentialId: string; // Base64URL WebAuthn credential ID
+  prfSalt: string; // Base64 256-bit random salt fed into WebAuthn PRF eval.first
+  hkdfSalt: string; // Base64 128-bit random salt for HKDF-SHA256
+  iv: string; // Base64 96-bit random IV
+  wrappedDek: string; // Base64 AES-256-GCM wrapped 256-bit DEK
+  kdf: 'HKDF-SHA256';
+  label: string; // Friendly device/passkey name (e.g. "iPhone · Safari")
+  transports?: string[];
+  createdAt: string; // YYYY-MM-DD
+}
+
 export interface HouseholdVaultMeta {
   version: 1;
   alg: 'AES-256-GCM';

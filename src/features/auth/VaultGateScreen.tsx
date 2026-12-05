@@ -5,6 +5,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Fingerprint,
   KeyRound,
   Lock,
   ShieldCheck,
@@ -28,9 +29,15 @@ export function VaultGateScreen() {
     vaultError,
     clearVaultError,
     pendingRecoveryKey,
+    passkeySupported,
+    householdPasskeys,
+    passkeyEnrollment,
     setupHouseholdVault,
     acknowledgeRecoveryKey,
     unlockVault,
+    unlockWithPasskey,
+    runPasskeyEnrollmentStep,
+    cancelPasskeyEnrollment,
     unlockWithRecoveryKey,
     switchHousehold,
     signOut,
@@ -45,6 +52,7 @@ export function VaultGateScreen() {
 
   // Unlock state
   const [unlockPassphrase, setUnlockPassphrase] = useState('');
+  const [enrollPasskeyOnUnlock, setEnrollPasskeyOnUnlock] = useState(false);
   const [useRecoveryMode, setUseRecoveryMode] = useState(false);
   const [recoveryInput, setRecoveryInput] = useState('');
   const [resetPassphraseOnRecover, setResetPassphraseOnRecover] = useState(false);
@@ -151,11 +159,22 @@ export function VaultGateScreen() {
       setLocalError('Enter your Household Vault Passphrase.');
       return;
     }
-    const ok = await unlockVault(unlockPassphrase);
+    const ok = await unlockVault(unlockPassphrase, {
+      enrollPasskey: enrollPasskeyOnUnlock,
+    });
     if (ok) {
       setUnlockPassphrase('');
+      setEnrollPasskeyOnUnlock(false);
     }
   };
+
+  const handlePasskeyUnlock = async () => {
+    setLocalError('');
+    clearVaultError();
+    await unlockWithPasskey();
+  };
+
+  const hasPasskeyAvailable = passkeySupported && householdPasskeys.length > 0;
 
   return (
     <div className="vault-gate-page">
@@ -335,8 +354,80 @@ export function VaultGateScreen() {
             </div>
           ) : null}
 
-          {/* STATE 3: Vault Locked — Unlock on this device */}
-          {vaultStatus === 'locked' ? (
+          {/* STATE 3A: Fresh-gesture Passkey Enrollment right after passphrase unlock */}
+          {vaultStatus === 'locked' && passkeyEnrollment?.source === 'gate' ? (
+            <div className="vault-gate-body">
+              <div className="vault-gate-head">
+                <span className="vault-icon-medallion is-active">
+                  <Fingerprint size={24} />
+                </span>
+                <Badge tone="active">
+                  {passkeyEnrollment.stage === 'verify'
+                    ? 'Step 2 of 2'
+                    : 'Passkey Quick Unlock'}
+                </Badge>
+              </div>
+
+              <div>
+                <h1 className="vault-gate-title">
+                  {passkeyEnrollment.stage === 'verify'
+                    ? 'Verify your new passkey'
+                    : 'Create your synced passkey'}
+                </h1>
+                <p className="vault-gate-desc">
+                  {passkeyEnrollment.stage === 'verify'
+                    ? 'Your passkey was created. Tap once more to verify with Face ID / Touch ID so Homefolio can wrap your household key.'
+                    : 'Your vault is unlocked. Tap below to create a synced passkey using Face ID, Touch ID, or device lock for instant unlocks across your devices.'}
+                </p>
+              </div>
+
+              {activeError ? (
+                <div className="vault-gate-error" role="alert">
+                  {activeError}
+                </div>
+              ) : null}
+
+              <div className="vault-passkey-actions">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  disabled={vaultBusy}
+                  onClick={() => {
+                    setLocalError('');
+                    clearVaultError();
+                    void runPasskeyEnrollmentStep();
+                  }}
+                >
+                  <Fingerprint size={18} />
+                  {vaultBusy
+                    ? passkeyEnrollment.stage === 'verify'
+                      ? 'Verifying passkey…'
+                      : 'Waiting for passkey…'
+                    : passkeyEnrollment.stage === 'verify'
+                      ? 'Verify Passkey'
+                      : 'Create Passkey'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  fullWidth
+                  disabled={vaultBusy}
+                  onClick={() => {
+                    setLocalError('');
+                    cancelPasskeyEnrollment();
+                  }}
+                >
+                  Skip &amp; enter workspace
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {/* STATE 3B: Vault Locked — Unlock on this device */}
+          {vaultStatus === 'locked' && passkeyEnrollment?.source !== 'gate' ? (
             <form
               className="vault-gate-body"
               onSubmit={(e) => void handleUnlockSubmit(e)}
@@ -364,6 +455,28 @@ export function VaultGateScreen() {
 
               {!useRecoveryMode ? (
                 <>
+                  {hasPasskeyAvailable ? (
+                    <div className="vault-passkey-box">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="lg"
+                        fullWidth
+                        disabled={vaultBusy}
+                        onClick={() => void handlePasskeyUnlock()}
+                      >
+                        <Fingerprint size={18} />
+                        {vaultBusy ? 'Verifying passkey…' : 'Unlock with Passkey'}
+                      </Button>
+                      <span className="vault-passkey-hint">
+                        Face ID, Touch ID, or synced device passkey
+                      </span>
+                      <div className="vault-divider" aria-hidden="true">
+                        <span>or enter passphrase</span>
+                      </div>
+                    </div>
+                  ) : null}
+
                   <input
                     type="text"
                     name="username"
@@ -391,7 +504,7 @@ export function VaultGateScreen() {
                         value={unlockPassphrase}
                         onChange={(e) => setUnlockPassphrase(e.target.value)}
                         disabled={vaultBusy}
-                        autoFocus
+                        autoFocus={!hasPasskeyAvailable}
                         required
                       />
                       <button
@@ -409,6 +522,21 @@ export function VaultGateScreen() {
                       </span>
                     ) : null}
                   </div>
+
+                  {passkeySupported && !hasPasskeyAvailable ? (
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={enrollPasskeyOnUnlock}
+                        onChange={(e) => setEnrollPasskeyOnUnlock(e.target.checked)}
+                        disabled={vaultBusy}
+                      />
+                      <span>
+                        Set up Passkey quick unlock (Face ID / Touch ID synced across
+                        your devices)
+                      </span>
+                    </label>
+                  ) : null}
                 </>
               ) : (
                 <>
@@ -468,7 +596,7 @@ export function VaultGateScreen() {
 
               <Button
                 type="submit"
-                variant="primary"
+                variant={!useRecoveryMode && hasPasskeyAvailable ? 'secondary' : 'primary'}
                 size="lg"
                 fullWidth
                 disabled={vaultBusy}
@@ -478,7 +606,9 @@ export function VaultGateScreen() {
                   ? 'Deriving key & decrypting…'
                   : useRecoveryMode
                     ? 'Unlock with Recovery Key'
-                    : 'Unlock Vault'}
+                    : hasPasskeyAvailable
+                      ? 'Unlock with Passphrase'
+                      : 'Unlock Vault'}
               </Button>
 
               <p className="vault-gate-switch">

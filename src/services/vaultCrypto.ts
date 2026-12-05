@@ -18,6 +18,7 @@
 import type {
   EncryptedEnvelope,
   HouseholdVaultMeta,
+  PasskeyWrappedSlot,
   WrappedKeySlot,
 } from '../types/finance';
 
@@ -47,7 +48,7 @@ function getCrypto(): Crypto {
   return c;
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -57,7 +58,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+export function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(b64);
   const buffer = new ArrayBuffer(binary.length);
   const bytes = new Uint8Array(buffer);
@@ -65,6 +66,16 @@ function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
+}
+
+export function bytesToBase64Url(bytes: Uint8Array): string {
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+export function base64UrlToBytes(b64url: string): Uint8Array<ArrayBuffer> {
+  const base64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  return base64ToBytes(padded);
 }
 
 function randomBytes(length: number): Uint8Array<ArrayBuffer> {
@@ -482,6 +493,319 @@ export async function rotateVaultPassphrase(params: {
     };
   } finally {
     rawDek.fill(0);
+  }
+}
+
+function buildPasskeyKeyWrapAad(
+  householdId: string,
+  credentialId: string
+): Uint8Array<ArrayBuffer> {
+  return encodeUtf8(`homefolio:dek:v1:${householdId}:passkey:${credentialId}`);
+}
+
+async function derivePasskeyKek(
+  prfOutput: Uint8Array<ArrayBuffer>,
+  hkdfSalt: Uint8Array<ArrayBuffer>,
+  householdId: string,
+  credentialId: string
+): Promise<CryptoKey> {
+  const subtle = getCrypto().subtle;
+  const baseKey = await subtle.importKey('raw', prfOutput, 'HKDF', false, ['deriveKey']);
+  return subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: hkdfSalt,
+      info: encodeUtf8(`homefolio:passkey-kek:v1:${householdId}:${credentialId}`),
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+/**
+ * Verifies the Household Vault Passphrase and wraps the existing Household DEK
+ * under a hardware/synced Passkey KEK derived from a WebAuthn PRF output via HKDF-SHA256.
+ */
+export async function createPasskeySlotFromPassphrase(params: {
+  vaultMeta: HouseholdVaultMeta;
+  passphrase: string;
+  householdId: string;
+  credentialId: string;
+  prfSalt: Uint8Array<ArrayBuffer>;
+  prfOutput: Uint8Array<ArrayBuffer>;
+  label: string;
+  transports?: string[];
+  createdAt: string;
+}): Promise<{ dek: CryptoKey; passkeySlot: PasskeyWrappedSlot }> {
+  if (params.prfOutput.byteLength < 16) {
+    throw new Error('Passkey PRF output is too short to derive an encryption key.');
+  }
+  const rawDek = await unwrapRawDek(
+    params.vaultMeta.passphraseSlot,
+    params.passphrase,
+    params.householdId,
+    'passphrase'
+  );
+  try {
+    const hkdfSalt = randomBytes(16);
+    const iv = randomBytes(12);
+    const kek = await derivePasskeyKek(
+      params.prfOutput,
+      hkdfSalt,
+      params.householdId,
+      params.credentialId
+    );
+    const [ciphertext, dek] = await Promise.all([
+      getCrypto().subtle.encrypt(
+        {
+          name: 'AES-GCM',
+          iv,
+          additionalData: buildPasskeyKeyWrapAad(params.householdId, params.credentialId),
+        },
+        kek,
+        rawDek
+      ),
+      importDekForMemory(rawDek),
+    ]);
+
+    const passkeySlot: PasskeyWrappedSlot = {
+      credentialId: params.credentialId,
+      prfSalt: bytesToBase64(params.prfSalt),
+      hkdfSalt: bytesToBase64(hkdfSalt),
+      iv: bytesToBase64(iv),
+      wrappedDek: bytesToBase64(new Uint8Array(ciphertext)),
+      kdf: 'HKDF-SHA256',
+      label: params.label.trim() || 'Synced Passkey',
+      ...(params.transports && params.transports.length > 0
+        ? { transports: params.transports }
+        : {}),
+      createdAt: params.createdAt,
+    };
+
+    return { dek, passkeySlot };
+  } finally {
+    rawDek.fill(0);
+  }
+}
+
+/**
+ * Verifies the Household Vault Passphrase once, invokes the WebAuthn PRF
+ * enrollment callback, wraps the Household DEK under the returned PRF secret
+ * via HKDF-SHA256, and zeroes all raw key buffers in `finally`.
+ */
+export async function enrollPasskeyWithPassphrase(params: {
+  vaultMeta: HouseholdVaultMeta;
+  passphrase: string;
+  householdId: string;
+  label: string;
+  createdAt: string;
+  runWebAuthnEnroll: () => Promise<{
+    credentialId: string;
+    prfSalt: Uint8Array<ArrayBuffer>;
+    prfOutput: Uint8Array<ArrayBuffer>;
+    transports?: string[];
+  }>;
+}): Promise<{ dek: CryptoKey; passkeySlot: PasskeyWrappedSlot }> {
+  const rawDek = await unwrapRawDek(
+    params.vaultMeta.passphraseSlot,
+    params.passphrase,
+    params.householdId,
+    'passphrase'
+  );
+  let prfOutput: Uint8Array<ArrayBuffer> | null = null;
+  try {
+    const enrolled = await params.runWebAuthnEnroll();
+    prfOutput = enrolled.prfOutput;
+    if (enrolled.prfOutput.byteLength < 16) {
+      throw new Error('Passkey PRF output is too short to derive an encryption key.');
+    }
+
+    const hkdfSalt = randomBytes(16);
+    const iv = randomBytes(12);
+    const kek = await derivePasskeyKek(
+      enrolled.prfOutput,
+      hkdfSalt,
+      params.householdId,
+      enrolled.credentialId
+    );
+    const [ciphertext, dek] = await Promise.all([
+      getCrypto().subtle.encrypt(
+        {
+          name: 'AES-GCM',
+          iv,
+          additionalData: buildPasskeyKeyWrapAad(
+            params.householdId,
+            enrolled.credentialId
+          ),
+        },
+        kek,
+        rawDek
+      ),
+      importDekForMemory(rawDek),
+    ]);
+
+    const passkeySlot: PasskeyWrappedSlot = {
+      credentialId: enrolled.credentialId,
+      prfSalt: bytesToBase64(enrolled.prfSalt),
+      hkdfSalt: bytesToBase64(hkdfSalt),
+      iv: bytesToBase64(iv),
+      wrappedDek: bytesToBase64(new Uint8Array(ciphertext)),
+      kdf: 'HKDF-SHA256',
+      label: params.label.trim() || 'Synced Passkey',
+      ...(enrolled.transports && enrolled.transports.length > 0
+        ? { transports: enrolled.transports }
+        : {}),
+      createdAt: params.createdAt,
+    };
+
+    return { dek, passkeySlot };
+  } finally {
+    rawDek.fill(0);
+    prfOutput?.fill(0);
+  }
+}
+
+/**
+ * Unwraps a Household DEK using a WebAuthn PRF output and returns a non-extractable
+ * in-memory AES-256-GCM CryptoKey (<2ms, zero PBKDF2 wait).
+ */
+export async function unlockVaultWithPasskeyPrf(params: {
+  slot: PasskeyWrappedSlot;
+  prfOutput: Uint8Array<ArrayBuffer>;
+  householdId: string;
+}): Promise<CryptoKey> {
+  if (params.prfOutput.byteLength < 16) {
+    throw new Error('Passkey did not return a valid PRF secret.');
+  }
+  const hkdfSalt = base64ToBytes(params.slot.hkdfSalt);
+  const iv = base64ToBytes(params.slot.iv);
+  const wrappedBytes = base64ToBytes(params.slot.wrappedDek);
+  const kek = await derivePasskeyKek(
+    params.prfOutput,
+    hkdfSalt,
+    params.householdId,
+    params.slot.credentialId
+  );
+  const decrypted = await getCrypto().subtle.decrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+      additionalData: buildPasskeyKeyWrapAad(params.householdId, params.slot.credentialId),
+    },
+    kek,
+    wrappedBytes
+  );
+  const rawDek = new Uint8Array(new ArrayBuffer(decrypted.byteLength));
+  rawDek.set(new Uint8Array(decrypted));
+  try {
+    return await importDekForMemory(rawDek);
+  } finally {
+    rawDek.fill(0);
+  }
+}
+
+export interface PasskeyEnrollmentSession {
+  wrapWithPrf: (params: {
+    credentialId: string;
+    prfSalt: Uint8Array<ArrayBuffer>;
+    prfOutput: Uint8Array<ArrayBuffer>;
+    label: string;
+    transports?: string[];
+    createdAt: string;
+  }) => Promise<PasskeyWrappedSlot>;
+  dispose: () => void;
+}
+
+/**
+ * Verifies the Household Vault Passphrase once and returns:
+ * - `dek`: non-extractable in-memory AES-256-GCM CryptoKey
+ * - `session`: an opaque, disposable enrollment session holding the raw DEK
+ *   strictly inside a closure so subsequent WebAuthn `create()` / `get()` taps
+ *   run with zero PBKDF2 delay (preserving browser transient user activation).
+ *
+ * Caller MUST call `session.dispose()` on cancel, skip, unmount, or lock.
+ */
+export async function createPasskeyEnrollmentSession(params: {
+  vaultMeta: HouseholdVaultMeta;
+  passphrase: string;
+  householdId: string;
+}): Promise<{ dek: CryptoKey; session: PasskeyEnrollmentSession }> {
+  const rawDek = await unwrapRawDek(
+    params.vaultMeta.passphraseSlot,
+    params.passphrase,
+    params.householdId,
+    'passphrase'
+  );
+  let disposed = false;
+
+  const dispose = () => {
+    if (!disposed) {
+      rawDek.fill(0);
+      disposed = true;
+    }
+  };
+
+  try {
+    const dek = await importDekForMemory(rawDek);
+    const session: PasskeyEnrollmentSession = {
+      async wrapWithPrf(wrapParams) {
+        try {
+          if (disposed) {
+            throw new Error('Passkey enrollment session expired. Please verify your passphrase again.');
+          }
+          if (wrapParams.prfOutput.byteLength < 16) {
+            throw new Error('Passkey PRF output is too short to derive an encryption key.');
+          }
+          const hkdfSalt = randomBytes(16);
+          const iv = randomBytes(12);
+          const kek = await derivePasskeyKek(
+            wrapParams.prfOutput,
+            hkdfSalt,
+            params.householdId,
+            wrapParams.credentialId
+          );
+          const ciphertext = await getCrypto().subtle.encrypt(
+            {
+              name: 'AES-GCM',
+              iv,
+              additionalData: buildPasskeyKeyWrapAad(
+                params.householdId,
+                wrapParams.credentialId
+              ),
+            },
+            kek,
+            rawDek
+          );
+
+          const slot: PasskeyWrappedSlot = {
+            credentialId: wrapParams.credentialId,
+            prfSalt: bytesToBase64(wrapParams.prfSalt),
+            hkdfSalt: bytesToBase64(hkdfSalt),
+            iv: bytesToBase64(iv),
+            wrappedDek: bytesToBase64(new Uint8Array(ciphertext)),
+            kdf: 'HKDF-SHA256',
+            label: wrapParams.label.trim() || 'Synced Passkey',
+            ...(wrapParams.transports && wrapParams.transports.length > 0
+              ? { transports: wrapParams.transports }
+              : {}),
+            createdAt: wrapParams.createdAt,
+          };
+          return slot;
+        } finally {
+          wrapParams.prfOutput.fill(0);
+          dispose();
+        }
+      },
+      dispose,
+    };
+
+    return { dek, session };
+  } catch (err) {
+    dispose();
+    throw err;
   }
 }
 

@@ -33,6 +33,7 @@ import type {
   LoanEvent,
   MemberRole,
   OwnerLabel,
+  PasskeyWrappedSlot,
   Reminder,
 } from '../types/finance';
 import { todayISO } from '../utils/format';
@@ -50,6 +51,7 @@ export interface UserProfileDoc {
   displayName: string;
   activeHouseholdId: string | null;
   householdIds: string[];
+  vaultPasskeys: Record<string, PasskeyWrappedSlot[]>;
 }
 
 type StoredHouseholdSettings = HouseholdSettings & {
@@ -207,6 +209,49 @@ function stripBlobUrl(docItem: HouseholdDocument): Omit<HouseholdDocument, 'loca
   return rest;
 }
 
+function parsePasskeySlot(raw: unknown): PasskeyWrappedSlot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  if (
+    typeof c.credentialId !== 'string' ||
+    typeof c.prfSalt !== 'string' ||
+    typeof c.hkdfSalt !== 'string' ||
+    typeof c.iv !== 'string' ||
+    typeof c.wrappedDek !== 'string' ||
+    c.kdf !== 'HKDF-SHA256'
+  ) {
+    return null;
+  }
+  return {
+    credentialId: c.credentialId,
+    prfSalt: c.prfSalt,
+    hkdfSalt: c.hkdfSalt,
+    iv: c.iv,
+    wrappedDek: c.wrappedDek,
+    kdf: 'HKDF-SHA256',
+    label: typeof c.label === 'string' && c.label.trim() ? c.label.trim() : 'Synced Passkey',
+    ...(Array.isArray(c.transports)
+      ? { transports: c.transports.filter((t): t is string => typeof t === 'string') }
+      : {}),
+    createdAt: typeof c.createdAt === 'string' ? c.createdAt : todayISO(),
+  };
+}
+
+function parseVaultPasskeysMap(raw: unknown): Record<string, PasskeyWrappedSlot[]> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, PasskeyWrappedSlot[]> = {};
+  for (const [hhId, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    const valid = list
+      .map(parsePasskeySlot)
+      .filter((item): item is PasskeyWrappedSlot => item !== null);
+    if (valid.length > 0) {
+      out[hhId] = valid;
+    }
+  }
+  return out;
+}
+
 export async function fetchUserProfile(uid: string): Promise<UserProfileDoc | null> {
   const snap = await getDoc(doc(db(), 'users', uid));
   if (!snap.exists()) return null;
@@ -217,7 +262,19 @@ export async function fetchUserProfile(uid: string): Promise<UserProfileDoc | nu
     displayName: data.displayName ?? '',
     activeHouseholdId: data.activeHouseholdId ?? null,
     householdIds: Array.isArray(data.householdIds) ? data.householdIds : [],
+    vaultPasskeys: parseVaultPasskeysMap(data.vaultPasskeys),
   };
+}
+
+export async function saveUserHouseholdPasskeys(
+  uid: string,
+  householdId: string,
+  slots: PasskeyWrappedSlot[]
+): Promise<void> {
+  await updateDoc(doc(db(), 'users', uid), {
+    [`vaultPasskeys.${householdId}`]: slots,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export interface HouseholdSummary {

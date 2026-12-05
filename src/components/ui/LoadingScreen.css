@@ -1,0 +1,228 @@
+/* Crisp Paper Bento Branded Splash & Section Loading Skeletons */
+
+.app-splash {
+  min-height: 100dvh;
+  background: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(24px + var(--safe-top)) 20px calc(24px + var(--safe-bottom));
+  position: relative;
+  overflow: hidden;
+}
+
+.app-splash::before {
+  content: '';
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(13, 148, 136, 0.09) 0%,
+    rgba(13, 148, 136, 0) 70%
+  );
+  pointer-events: none;
+}
+
+.app-splash-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  animation: splashFadeIn 220ms var(--ease-out);
+}
+
+.app-splash-emblem-wrap {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.app-splash-ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 24px;
+  border: 1.5px solid var(--brand-border);
+  opacity: 0.65;
+  animation: splashPulse 2.1s ease-in-out infinite;
+}
+
+.app-splash-emblem {
+  width: 66px;
+  height: 66px;
+  border-radius: 19px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-splash-emblem img {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: block;
+}
+
+.app-splash-brand {
+  font-size: 1.24rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+  line-height: 1.15;
+}
+
+.app-splash-status {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.app-splash-bar {
+  width: 148px;
+  height: 3.5px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+  overflow: hidden;
+  margin-top: 6px;
+  position: relative;
+}
+
+.app-splash-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -45%;
+  width: 48%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, rgba(13, 148, 136, 0.25), var(--brand), rgba(13, 148, 136, 0.25));
+  animation: splashSlide 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* In-shell section loading skeleton */
+.page-skeleton {
+  min-width: 0;
+}
+
+.page-skeleton-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  box-shadow: var(--shadow-xs);
+}
+
+.page-skeleton-card.is-hero {
+  padding: 24px;
+  border-radius: var(--radius-xl);
+  gap: 13px;
+}
+
+.page-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.page-skeleton-line {
+  display: block;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 0%,
+    #f8fafc 50%,
+    var(--bg-subtle) 100%
+  );
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.4s ease-in-out infinite;
+}
+
+.page-skeleton-line.is-sm {
+  width: 34%;
+  height: 11px;
+}
+
+.page-skeleton-line.is-md {
+  width: 62%;
+  height: 14px;
+}
+
+.page-skeleton-line.is-lg {
+  width: 48%;
+  height: 28px;
+  border-radius: var(--radius-sm);
+}
+
+@keyframes splashFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes splashPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.07);
+    opacity: 0.18;
+  }
+}
+
+@keyframes splashSlide {
+  0% {
+    left: -48%;
+  }
+  100% {
+    left: 105%;
+  }
+}
+
+@keyframes skeletonShimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .page-skeleton-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-splash-ring,
+  .app-splash-bar-fill,
+  .page-skeleton-line {
+    animation: none;
+  }
+
+  .app-splash-bar-fill {
+    left: 26%;
+    width: 48%;
+  }
+}

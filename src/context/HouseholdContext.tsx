@@ -48,6 +48,7 @@ import {
   saveLoanEventDoc,
   savePolicyDoc,
   saveReminderDoc,
+  saveUserHouseholdPasskeys,
   setActiveHouseholdForUser,
   subscribeHouseholdFinancialCollections,
   subscribeHouseholdHeader,
@@ -57,10 +58,20 @@ import {
 } from '../services/firestoreService';
 import {
   createHouseholdVault,
+  createPasskeyEnrollmentSession,
   rotateVaultPassphrase,
+  unlockVaultWithPasskeyPrf,
   unlockVaultWithPassphrase,
   unlockVaultWithRecoveryKey,
+  type PasskeyEnrollmentSession,
 } from '../services/vaultCrypto';
+import {
+  authenticatePasskeyForPrf,
+  beginPasskeyPrfEnrollment,
+  completePasskeyPrfVerification,
+  isWebAuthnPasskeySupported,
+  suggestPasskeyDeviceLabel,
+} from '../services/vaultPasskey';
 import type {
   AuthMode,
   DocumentLink,
@@ -78,11 +89,18 @@ import type {
   LoanEvent,
   MemberRole,
   OwnerLabel,
+  PasskeyWrappedSlot,
   Reminder,
   VaultStatus,
 } from '../types/finance';
 import { todayISO } from '../utils/format';
 import { generateInviteCode, generateSecureId } from '../utils/validation';
+
+export interface PasskeyEnrollmentState {
+  source: 'gate' | 'settings';
+  stage: 'create' | 'verify';
+  label: string;
+}
 
 export interface AuthUserSummary {
   uid: string;
@@ -158,9 +176,23 @@ interface HouseholdContextValue {
   clearVaultError: () => void;
   pendingRecoveryKey: string | null;
   unencryptedRecordCount: number;
+  passkeySupported: boolean;
+  householdPasskeys: PasskeyWrappedSlot[];
+  passkeyEnrollment: PasskeyEnrollmentState | null;
   setupHouseholdVault: (passphrase: string) => Promise<boolean>;
   acknowledgeRecoveryKey: () => void;
-  unlockVault: (passphrase: string) => Promise<boolean>;
+  unlockVault: (
+    passphrase: string,
+    options?: { enrollPasskey?: boolean }
+  ) => Promise<boolean>;
+  unlockWithPasskey: () => Promise<boolean>;
+  preparePasskeyEnrollment: (
+    currentPassphrase: string,
+    customLabel?: string
+  ) => Promise<boolean>;
+  runPasskeyEnrollmentStep: () => Promise<'done' | 'verify' | 'error'>;
+  cancelPasskeyEnrollment: () => void;
+  removeHouseholdPasskey: (credentialId: string) => Promise<boolean>;
   unlockWithRecoveryKey: (
     recoveryKey: string,
     newPassphrase?: string
@@ -348,6 +380,17 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   const [pendingRecoveryKey, setPendingRecoveryKey] = useState<string | null>(null);
   const [headerLoadedHouseholdId, setHeaderLoadedHouseholdId] = useState<string | null>(null);
   const [unencryptedRecordCount, setUnencryptedRecordCount] = useState(0);
+  const [userPasskeysByHousehold, setUserPasskeysByHousehold] = useState<
+    Record<string, PasskeyWrappedSlot[]>
+  >({});
+  const [passkeyEnrollment, setPasskeyEnrollment] =
+    useState<PasskeyEnrollmentState | null>(null);
+
+  const passkeySupported = useMemo(() => isWebAuthnPasskeySupported(), []);
+  const householdPasskeys = useMemo(
+    () => (activeHouseholdId ? userPasskeysByHousehold[activeHouseholdId] ?? [] : []),
+    [activeHouseholdId, userPasskeysByHousehold]
+  );
 
   const [workspace, setWorkspace] = useState<HouseholdWorkspaceState>(() =>
     createSampleWorkspace()
@@ -359,6 +402,12 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   const userHouseholdsRef = useRef(userHouseholds);
   userHouseholdsRef.current = userHouseholds;
   const vaultKeyRef = useRef<CryptoKey | null>(null);
+  const passkeySessionRef = useRef<PasskeyEnrollmentSession | null>(null);
+  const pendingPrfVerifyRef = useRef<{
+    credentialId: string;
+    prfSalt: Uint8Array<ArrayBuffer>;
+    transports?: string[];
+  } | null>(null);
   const rawSettingsRef = useRef<
     (HouseholdSettings & { emergencyWhatToDoFirstEncrypted?: EncryptedEnvelope }) | null
   >(null);
@@ -378,14 +427,30 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     setVaultKey(key);
   }, []);
 
+  const disposePasskeyEnrollment = useCallback(() => {
+    passkeySessionRef.current?.dispose();
+    passkeySessionRef.current = null;
+    pendingPrfVerifyRef.current = null;
+    setPasskeyEnrollment(null);
+  }, []);
+
   const clearVaultMemory = useCallback(() => {
     vaultKeyRef.current = null;
     setVaultKey(null);
     setPendingRecoveryKey(null);
+    disposePasskeyEnrollment();
     setVaultError('');
     plaintextCountsRef.current = {};
     setUnencryptedRecordCount(0);
     rawSettingsRef.current = null;
+  }, [disposePasskeyEnrollment]);
+
+  useEffect(() => {
+    return () => {
+      passkeySessionRef.current?.dispose();
+      passkeySessionRef.current = null;
+      pendingPrfVerifyRef.current = null;
+    };
   }, []);
 
   const vaultStatus: VaultStatus = useMemo(() => {
@@ -393,6 +458,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     if (headerLoadedHouseholdId !== activeHouseholdId) return 'loading';
     if (pendingRecoveryKey) return 'needs_setup';
     if (!workspace.household.vault) return 'needs_setup';
+    if (passkeyEnrollment?.source === 'gate') return 'locked';
     if (!vaultKey) return 'locked';
     return 'unlocked';
   }, [
@@ -401,6 +467,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     headerLoadedHouseholdId,
     pendingRecoveryKey,
     workspace.household.vault,
+    passkeyEnrollment,
     vaultKey,
   ]);
 
@@ -443,6 +510,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           setAuthUser(null);
           setActiveHouseholdId(null);
           setUserHouseholds([]);
+          setUserPasskeysByHousehold({});
           setActiveMemberUid('');
           setAuthMode('signed_out');
           setAuthChecking(false);
@@ -459,6 +527,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         try {
           const profile = await fetchUserProfile(summary.uid);
           if (cancelled) return;
+          setUserPasskeysByHousehold(profile?.vaultPasskeys ?? {});
 
           const allIds = [
             ...(profile?.activeHouseholdId ? [profile.activeHouseholdId] : []),
@@ -985,12 +1054,33 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const unlockVault = useCallback(
-    async (passphrase: string): Promise<boolean> => {
+    async (
+      passphrase: string,
+      options?: { enrollPasskey?: boolean }
+    ): Promise<boolean> => {
       const vaultMeta = workspaceRef.current.household.vault;
       if (!activeHouseholdId || !vaultMeta) return false;
       setVaultError('');
       setVaultBusy(true);
       try {
+        if (options?.enrollPasskey && passkeySupported && authUser) {
+          const { dek, session } = await createPasskeyEnrollmentSession({
+            vaultMeta,
+            passphrase,
+            householdId: activeHouseholdId,
+          });
+          passkeySessionRef.current?.dispose();
+          passkeySessionRef.current = session;
+          pendingPrfVerifyRef.current = null;
+          setActiveVaultKey(dek);
+          setPasskeyEnrollment({
+            source: 'gate',
+            stage: 'create',
+            label: suggestPasskeyDeviceLabel(),
+          });
+          return true;
+        }
+
         const dek = await unlockVaultWithPassphrase(
           vaultMeta,
           passphrase,
@@ -1005,7 +1095,206 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         setVaultBusy(false);
       }
     },
-    [activeHouseholdId, setActiveVaultKey]
+    [activeHouseholdId, authUser, passkeySupported, setActiveVaultKey]
+  );
+
+  const unlockWithPasskey = useCallback(async (): Promise<boolean> => {
+    if (!activeHouseholdId || !passkeySupported) return false;
+    const slots = userPasskeysByHousehold[activeHouseholdId] ?? [];
+    if (slots.length === 0) {
+      setVaultError('No passkey is registered for this household yet.');
+      return false;
+    }
+    setVaultError('');
+    setVaultBusy(true);
+    let prfOutput: Uint8Array<ArrayBuffer> | null = null;
+    try {
+      const authResult = await authenticatePasskeyForPrf(slots);
+      prfOutput = authResult.prfOutput;
+      const dek = await unlockVaultWithPasskeyPrf({
+        slot: authResult.matchedSlot,
+        prfOutput: authResult.prfOutput,
+        householdId: activeHouseholdId,
+      });
+      setActiveVaultKey(dek);
+      return true;
+    } catch (err: unknown) {
+      setVaultError(
+        err instanceof Error
+          ? err.message
+          : 'Passkey unlock failed. Enter your Vault Passphrase instead.'
+      );
+      return false;
+    } finally {
+      prfOutput?.fill(0);
+      setVaultBusy(false);
+    }
+  }, [activeHouseholdId, passkeySupported, setActiveVaultKey, userPasskeysByHousehold]);
+
+  const preparePasskeyEnrollment = useCallback(
+    async (currentPassphrase: string, customLabel?: string): Promise<boolean> => {
+      const vaultMeta = workspaceRef.current.household.vault;
+      if (!activeHouseholdId || !vaultMeta || !authUser) return false;
+      if (!passkeySupported) {
+        setVaultError(
+          'Passkey quick unlock requires a modern browser over HTTPS (or localhost).'
+        );
+        return false;
+      }
+      setVaultError('');
+      setVaultBusy(true);
+      try {
+        const { session } = await createPasskeyEnrollmentSession({
+          vaultMeta,
+          passphrase: currentPassphrase,
+          householdId: activeHouseholdId,
+        });
+        passkeySessionRef.current?.dispose();
+        passkeySessionRef.current = session;
+        pendingPrfVerifyRef.current = null;
+        setPasskeyEnrollment({
+          source: 'settings',
+          stage: 'create',
+          label: customLabel?.trim() || suggestPasskeyDeviceLabel(),
+        });
+        return true;
+      } catch {
+        setVaultError('Vault passphrase is incorrect.');
+        return false;
+      } finally {
+        setVaultBusy(false);
+      }
+    },
+    [activeHouseholdId, authUser, passkeySupported]
+  );
+
+  const runPasskeyEnrollmentStep = useCallback(async (): Promise<
+    'done' | 'verify' | 'error'
+  > => {
+    const session = passkeySessionRef.current;
+    const state = passkeyEnrollment;
+    if (!activeHouseholdId || !authUser || !session || !state) {
+      setVaultError('Passkey setup session expired. Please enter your passphrase again.');
+      disposePasskeyEnrollment();
+      return 'error';
+    }
+    setVaultError('');
+    setVaultBusy(true);
+    try {
+      const existing = userPasskeysByHousehold[activeHouseholdId] ?? [];
+
+      if (state.stage === 'create') {
+        const result = await beginPasskeyPrfEnrollment({
+          uid: authUser.uid,
+          email: authUser.email,
+          displayName: authUser.displayName,
+          householdId: activeHouseholdId,
+          householdName: workspaceRef.current.household.name || 'Household',
+          existingCredentialIds: existing.map((s) => s.credentialId),
+        });
+
+        if (result.status === 'needs_verification') {
+          pendingPrfVerifyRef.current = {
+            credentialId: result.credentialId,
+            prfSalt: result.prfSalt,
+            transports: result.transports,
+          };
+          setPasskeyEnrollment((prev) =>
+            prev ? { ...prev, stage: 'verify' } : prev
+          );
+          return 'verify';
+        }
+
+        const passkeySlot = await session.wrapWithPrf({
+          credentialId: result.credentialId,
+          prfSalt: result.prfSalt,
+          prfOutput: result.prfOutput,
+          label: state.label,
+          transports: result.transports,
+          createdAt: todayISO(),
+        });
+        const nextSlots = [...existing, passkeySlot];
+        await saveUserHouseholdPasskeys(authUser.uid, activeHouseholdId, nextSlots);
+        setUserPasskeysByHousehold((prev) => ({
+          ...prev,
+          [activeHouseholdId]: nextSlots,
+        }));
+        disposePasskeyEnrollment();
+        return 'done';
+      }
+
+      // Stage === 'verify': fresh user gesture for credentials.get() PRF evaluation
+      const pendingVerify = pendingPrfVerifyRef.current;
+      if (!pendingVerify) {
+        setVaultError('Passkey verification state was lost. Please try again.');
+        setPasskeyEnrollment((prev) => (prev ? { ...prev, stage: 'create' } : prev));
+        return 'error';
+      }
+
+      const prfOutput = await completePasskeyPrfVerification(pendingVerify);
+      const passkeySlot = await session.wrapWithPrf({
+        credentialId: pendingVerify.credentialId,
+        prfSalt: pendingVerify.prfSalt,
+        prfOutput,
+        label: state.label,
+        transports: pendingVerify.transports,
+        createdAt: todayISO(),
+      });
+      const nextSlots = [...existing, passkeySlot];
+      await saveUserHouseholdPasskeys(authUser.uid, activeHouseholdId, nextSlots);
+      setUserPasskeysByHousehold((prev) => ({
+        ...prev,
+        [activeHouseholdId]: nextSlots,
+      }));
+      disposePasskeyEnrollment();
+      return 'done';
+    } catch (err: unknown) {
+      setVaultError(
+        err instanceof Error
+          ? err.message
+          : 'Could not enable passkey quick unlock on this device.'
+      );
+      return 'error';
+    } finally {
+      setVaultBusy(false);
+    }
+  }, [
+    activeHouseholdId,
+    authUser,
+    passkeyEnrollment,
+    userPasskeysByHousehold,
+    disposePasskeyEnrollment,
+  ]);
+
+  const cancelPasskeyEnrollment = useCallback(() => {
+    disposePasskeyEnrollment();
+    setVaultError('');
+  }, [disposePasskeyEnrollment]);
+
+  const removeHouseholdPasskey = useCallback(
+    async (credentialId: string): Promise<boolean> => {
+      if (!activeHouseholdId || !authUser) return false;
+      setVaultError('');
+      setVaultBusy(true);
+      try {
+        const existing = userPasskeysByHousehold[activeHouseholdId] ?? [];
+        const nextSlots = existing.filter((s) => s.credentialId !== credentialId);
+        await saveUserHouseholdPasskeys(authUser.uid, activeHouseholdId, nextSlots);
+        setUserPasskeysByHousehold((prev) => ({
+          ...prev,
+          [activeHouseholdId]: nextSlots,
+        }));
+        return true;
+      } catch (err: unknown) {
+        setVaultError(
+          toUserFacingFirebaseError(err, 'Could not remove passkey. Please try again.')
+        );
+        return false;
+      } finally {
+        setVaultBusy(false);
+      }
+    },
+    [activeHouseholdId, authUser, userPasskeysByHousehold]
   );
 
   const unlockWithRecoveryKey = useCallback(
@@ -2329,9 +2618,17 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     clearVaultError,
     pendingRecoveryKey,
     unencryptedRecordCount,
+    passkeySupported,
+    householdPasskeys,
+    passkeyEnrollment,
     setupHouseholdVault,
     acknowledgeRecoveryKey,
     unlockVault,
+    unlockWithPasskey,
+    preparePasskeyEnrollment,
+    runPasskeyEnrollmentStep,
+    cancelPasskeyEnrollment,
+    removeHouseholdPasskey,
     unlockWithRecoveryKey,
     changeVaultPassphrase,
     lockVault,
