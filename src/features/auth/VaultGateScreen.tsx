@@ -180,7 +180,7 @@ export function VaultGateScreen() {
     <div className="vault-gate-page">
       <header className="vault-gate-top">
         <div className="vault-gate-brand">
-          <img src="/icons/icon.svg" alt="" />
+          <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" />
           <span>Homefolio</span>
         </div>
 

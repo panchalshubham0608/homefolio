@@ -16,6 +16,7 @@ const securityHeaders = {
 };
 
 export default defineConfig({
+  base: '/homefolio/',
   plugins: [react()],
   server: {
     host: '127.0.0.1',

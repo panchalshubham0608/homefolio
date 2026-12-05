@@ -9,7 +9,7 @@ export function SignInScreen() {
     <div className="landing-page">
       <header className="landing-header">
         <div className="landing-brand">
-          <img src="/icons/icon.svg" alt="" />
+          <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" />
           <span>Homefolio</span>
         </div>
       </header>

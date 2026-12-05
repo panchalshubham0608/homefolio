@@ -73,7 +73,7 @@ export function OnboardingWizard() {
     <div className="onboarding-page">
       <header className="onboarding-top">
         <div className="onboarding-brand">
-          <img src="/icons/icon.svg" alt="" />
+          <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" />
           <span>Homefolio</span>
         </div>
         <Button variant="ghost" size="sm" onClick={signOut} disabled={authBusy}>

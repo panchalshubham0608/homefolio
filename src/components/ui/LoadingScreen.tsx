@@ -17,7 +17,12 @@ export function AppLoadingScreen({
         <div className="app-splash-emblem-wrap" aria-hidden="true">
           <span className="app-splash-ring" />
           <div className="app-splash-emblem">
-            <img src="/icons/icon.svg" alt="" width={40} height={40} />
+            <img
+              src={`${import.meta.env.BASE_URL}icons/icon.svg`}
+              alt=""
+              width={40}
+              height={40}
+            />
           </div>
         </div>
 

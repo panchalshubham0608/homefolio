@@ -161,7 +161,7 @@ export function AppShell({
           onClick={() => onNavigate({ page: 'overview' })}
         >
           <span className="brand-mark" aria-hidden="true">
-            <img src="/icons/icon.svg" alt="" />
+            <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" />
           </span>
           <span>
             <span className="brand-title">Homefolio</span>
@@ -403,7 +403,11 @@ export function AppShell({
         <header className="mobile-header">
           <div className="mobile-header-left">
             <span className="brand-mark" style={{ width: 30, height: 30, borderRadius: 8 }}>
-              <img src="/icons/icon.svg" alt="" style={{ width: 30, height: 30, borderRadius: 8 }} />
+              <img
+                src={`${import.meta.env.BASE_URL}icons/icon.svg`}
+                alt=""
+                style={{ width: 30, height: 30, borderRadius: 8 }}
+              />
             </span>
             <div style={{ minWidth: 0 }}>
               <div className="mobile-header-title truncate">{pageInfo.title}</div>

@@ -1,9 +1,10 @@
 {
+  "id": "/homefolio/",
   "name": "Homefolio — Family Finance",
   "short_name": "Homefolio",
   "description": "A private household financial command centre for loans, insurance, investments, documents and emergency readiness.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/homefolio/",
+  "scope": "/homefolio/",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#F3F5F7",
@@ -11,13 +12,13 @@
   "categories": ["finance", "productivity", "lifestyle"],
   "icons": [
     {
-      "src": "/icons/icon.svg",
+      "src": "icons/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-maskable.svg",
+      "src": "icons/icon-maskable.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "maskable"

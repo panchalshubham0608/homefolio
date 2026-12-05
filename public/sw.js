@@ -1,15 +1,16 @@
-// Homefolio App-Shell Service Worker
+// Homefolio App-Shell Service Worker (Subpath-aware for /homefolio/)
 // Security note (PRD Section 7): Offline caching is strictly limited to static
 // app-shell assets. Sensitive financial records, Firestore streams, Google Drive
 // files, and responses marked Cache-Control: no-store are NEVER cached.
 
-const SHELL_CACHE = 'homefolio-shell-v1';
+const SHELL_CACHE = 'homefolio-shell-v2';
+const BASE_PATH = new URL('./', self.location.href).pathname;
 const SHELL_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/icons/icon.svg',
-  '/icons/icon-maskable.svg',
+  BASE_PATH,
+  `${BASE_PATH}index.html`,
+  `${BASE_PATH}manifest.webmanifest`,
+  `${BASE_PATH}icons/icon.svg`,
+  `${BASE_PATH}icons/icon-maskable.svg`,
 ];
 
 const BLOCKED_HOST_FRAGMENTS = [
@@ -46,23 +47,24 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never intercept cross-origin or cloud API requests
+  // Never intercept cross-origin, out-of-scope, or cloud API requests
   if (url.origin !== self.location.origin) return;
+  if (!url.pathname.startsWith(BASE_PATH)) return;
   if (BLOCKED_HOST_FRAGMENTS.some((frag) => url.hostname.includes(frag))) return;
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith(`${BASE_PATH}api/`)) return;
 
   // Navigation requests: network-first, fall back to cached app shell
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() => caches.match('/index.html'))
+      fetch(request).catch(() => caches.match(`${BASE_PATH}index.html`))
     );
     return;
   }
 
-  // Only cache known static shell extensions
+  // Only cache known static shell extensions within this app's base path
   const isStaticAsset =
     SHELL_ASSETS.includes(url.pathname) ||
-    url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith(`${BASE_PATH}assets/`) ||
     /\.(?:js|css|svg|png|webp|woff2)$/.test(url.pathname);
 
   if (!isStaticAsset) return;

@@ -8,9 +8,12 @@ import App from './App.tsx';
 // Sensitive financial data and API requests are explicitly excluded in public/sw.js.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Fail silently if service worker registration is restricted by the browser.
-    });
+    const baseUrl = import.meta.env.BASE_URL;
+    void navigator.serviceWorker
+      .register(`${baseUrl}sw.js`, { scope: baseUrl })
+      .catch(() => {
+        // Fail silently if service worker registration is restricted by the browser.
+      });
   });
 }
 
