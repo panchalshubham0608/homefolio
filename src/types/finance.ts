@@ -60,6 +60,8 @@ export interface GoogleDriveConfig {
   connected: boolean;
   providerLabel: string;
   rootFolderName: string;
+  rootFolderId?: string;
+  loansFolderId?: string;
   rootFolderIdMasked: string;
   scope: 'drive.file';
   sharedWithMemberCount: number;
@@ -181,6 +183,8 @@ export interface Loan extends AuditMeta {
   targetClosureDate?: string; // Household goal; visually distinct from contractual end
   repaymentAccountNickname?: string; // Auto-synced summary string for Emergency Guide & legacy views
   repaymentAccount?: LoanRepaymentAccount;
+  driveFolderId?: string; // Dedicated Google Drive folder ID for this loan
+  driveFolderName?: string; // Sanitized subfolder name under /<root>/Loans/
   linkedPolicyIds: string[];
   lastBalanceUpdateDate: string;
   lastBalanceSource: string;
@@ -350,8 +354,11 @@ export interface HouseholdDocument extends AuditMeta {
   category: DocumentCategory;
   issuer: string;
   fileName: string; // Sanitized original filename
-  driveFileId: string; // Unpredictable UUID / future Google Drive file ID
-  driveFolder: string; // e.g., /Homefolio Vault/Loans
+  driveFileId: string; // Google Drive file ID (or local placeholder ID before sync)
+  driveFolder: string; // e.g., /Homefolio Vault/Loans/SBI Home Loan
+  driveFolderId?: string; // Google Drive parent folder ID when synced
+  driveWebViewLink?: string; // https://drive.google.com/file/d/.../view
+  checklistKey?: string; // Optional key matching a loan/policy must-have document slot
   mimeType: string;
   fileSizeBytes: number;
   ownerLabelId: string;
@@ -360,7 +367,7 @@ export interface HouseholdDocument extends AuditMeta {
   effectiveDate?: string;
   expiryDate?: string;
   notes?: string;
-  syncStatus: 'synced_preview' | 'local_session';
+  syncStatus: 'drive_synced' | 'synced_preview' | 'local_session';
   localPreviewUrl?: string; // Ephemeral in-memory blob URL created only for current session uploads
 }
 

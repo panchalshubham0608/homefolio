@@ -458,6 +458,8 @@ export function LoanFormDrawer({
       targetClosureDate: targetClosureDate || undefined,
       repaymentAccountNickname: editingLoan?.repaymentAccountNickname,
       repaymentAccount: editingLoan?.repaymentAccount,
+      driveFolderId: editingLoan?.driveFolderId,
+      driveFolderName: editingLoan?.driveFolderName,
       linkedPolicyIds: editingLoan?.linkedPolicyIds ?? [],
       lastBalanceUpdateDate: editingLoan?.lastBalanceUpdateDate ?? todayISO(),
       lastBalanceSource: editingLoan?.lastBalanceSource ?? 'Manual entry',

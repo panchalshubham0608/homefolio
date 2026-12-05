@@ -3,10 +3,8 @@ import {
   Folder,
   FolderLock,
   HardDrive,
-  Lock,
   Plus,
   Search,
-  Users,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { DOCUMENT_CATEGORY_LABELS, DRIVE_FOLDERS } from '../../data/labels';
@@ -22,12 +20,37 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
+import { DriveConnectCard } from './DriveConnectCard';
 import { UploadDocumentModal } from './UploadDocumentModal';
 import './DocumentsView.css';
 
 interface DocumentsViewProps {
   onNavigate: (route: AppRoute) => void;
   onOpenShare: () => void;
+}
+
+function matchesDriveFolderSection(
+  docFolder: string,
+  sectionFolder: string,
+  rootFolderName: string,
+): boolean {
+  const normalizedDoc = docFolder.replace(/\/+$/, '');
+  const normalizedSection = sectionFolder.replace(/\/+$/, '');
+  if (
+    normalizedDoc === normalizedSection ||
+    normalizedDoc.startsWith(`${normalizedSection}/`)
+  ) {
+    return true;
+  }
+  const sectionLeaf = normalizedSection.split('/').pop();
+  const cleanRoot = rootFolderName.trim().replace(/^\/+|\/+$/g, '');
+  if (sectionLeaf && cleanRoot) {
+    const dynamicBase = `/${cleanRoot}/${sectionLeaf}`;
+    return (
+      normalizedDoc === dynamicBase || normalizedDoc.startsWith(`${dynamicBase}/`)
+    );
+  }
+  return false;
 }
 
 export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
@@ -43,10 +66,17 @@ export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
     ? workspace.documents.find((d) => d.id === previewDocId) ?? null
     : null;
 
+  const { drive } = workspace.household;
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return workspace.documents.filter((doc) => {
-      if (folderFilter !== 'all' && doc.driveFolder !== folderFilter) return false;
+      if (
+        folderFilter !== 'all' &&
+        !matchesDriveFolderSection(doc.driveFolder, folderFilter, drive.rootFolderName)
+      ) {
+        return false;
+      }
       if (categoryFilter !== 'all' && doc.category !== categoryFilter) return false;
       if (
         moduleFilter !== 'all' &&
@@ -65,7 +95,14 @@ export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
       }
       return true;
     });
-  }, [workspace.documents, folderFilter, categoryFilter, moduleFilter, search]);
+  }, [
+    workspace.documents,
+    folderFilter,
+    drive.rootFolderName,
+    categoryFilter,
+    moduleFilter,
+    search,
+  ]);
 
   const resolveLinkName = (type: LinkedEntityType, id: string): string => {
     if (type === 'loan') {
@@ -77,17 +114,14 @@ export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
     return workspace.investments.find((i) => i.id === id)?.name ?? 'Investment';
   };
 
-  const { drive } = workspace.household;
-  const sharedCount = workspace.members.filter((m) => m.driveAccessGranted).length;
-
   return (
     <div className="stack-lg">
       <div className="page-header">
         <div>
           <h1 className="page-title">Documents</h1>
           <p className="page-desc">
-            Private policy PDFs, sanction letters, statements, and claim e-cards backed by
-            Google Drive.
+            Policy PDFs, sanction letters, statements, and claim e-cards stored in Google
+            Drive with encrypted metadata in Homefolio.
           </p>
         </div>
         {canWrite ? (
@@ -98,41 +132,11 @@ export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
       </div>
 
       {/* Google Drive Vault Status Strip */}
-      <div className="drive-banner">
-        <div className="drive-banner-left">
-          <div className="drive-icon-box" aria-hidden="true">
-            <HardDrive size={20} />
-          </div>
-          <div className="stack-xs" style={{ minWidth: 0 }}>
-            <div className="flex-row flex-wrap">
-              <strong style={{ fontSize: '0.94rem' }}>
-                Google Drive · /{drive.rootFolderName}
-              </strong>
-              <Badge tone={drive.connected ? 'active' : 'warn'}>
-                <Lock size={10} /> {drive.connected ? 'Private' : 'Ready to connect'}
-              </Badge>
-              <Badge tone="neutral">Scope: drive.file</Badge>
-            </div>
-            <p className="text-muted" style={{ fontSize: '0.79rem' }}>
-              Zero public download URLs. Shared strictly with {sharedCount} authenticated
-              family {sharedCount === 1 ? 'member' : 'members'}. Allowed: PDF, PNG, JPG,
-              WEBP (max 10 MB).
-            </p>
-          </div>
-        </div>
-        <div className="flex-row flex-wrap">
-          <Button variant="secondary" size="sm" onClick={onOpenShare}>
-            <Users size={14} /> Manage Drive sharing
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onNavigate({ page: 'settings', tab: 'integrations' })}
-          >
-            Drive settings
-          </Button>
-        </div>
-      </div>
+      <DriveConnectCard
+        variant="banner"
+        onOpenShare={onOpenShare}
+        onOpenSettings={() => onNavigate({ page: 'settings', tab: 'integrations' })}
+      />
 
       {/* Drive Subfolder Filter Pills */}
       <div className="drive-folder-strip" aria-label="Google Drive folders">
@@ -145,7 +149,9 @@ export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
         </button>
         {DRIVE_FOLDERS.map((folder) => {
           const short = folder.split('/').pop() ?? folder;
-          const count = workspace.documents.filter((d) => d.driveFolder === folder).length;
+          const count = workspace.documents.filter((d) =>
+            matchesDriveFolderSection(d.driveFolder, folder, drive.rootFolderName),
+          ).length;
           return (
             <button
               key={folder}
@@ -257,7 +263,9 @@ export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
                     <div className="flex-row flex-wrap" style={{ marginBottom: 3 }}>
                       <Badge tone="neutral">{DOCUMENT_CATEGORY_LABELS[doc.category]}</Badge>
                       <OwnerChip owner={owner} />
-                      {doc.syncStatus === 'local_session' ? (
+                      {doc.syncStatus === 'drive_synced' ? (
+                        <Badge tone="active">Google Drive</Badge>
+                      ) : doc.syncStatus === 'local_session' ? (
                         <Badge tone="goal">Session upload</Badge>
                       ) : null}
                     </div>
@@ -315,7 +323,9 @@ export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
         </div>
       )}
 
-      <UploadDocumentModal open={uploadOpen} onClose={() => setUploadOpen(false)} />
+      {uploadOpen ? (
+        <UploadDocumentModal open={uploadOpen} onClose={() => setUploadOpen(false)} />
+      ) : null}
       <DocumentPreviewModal
         document={previewDoc}
         onClose={() => setPreviewDocId(null)}

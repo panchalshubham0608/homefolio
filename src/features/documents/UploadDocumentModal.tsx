@@ -1,42 +1,93 @@
 import { useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
-import { FileCheck2, HardDrive, UploadCloud, X } from 'lucide-react';
+import {
+  FileCheck2,
+  Folder,
+  Loader2,
+  Lock,
+  UploadCloud,
+  X,
+} from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { DOCUMENT_CATEGORY_LABELS, DRIVE_FOLDERS } from '../../data/labels';
 import type { DocumentCategory, DocumentLink } from '../../types/finance';
 import { formatFileSize } from '../../utils/format';
-import {
-  generateSecureId,
-  isValidISODate,
-  validateUploadFile,
-} from '../../utils/validation';
+import { isValidISODate, validateUploadFile } from '../../utils/validation';
 import { Button } from '../../components/ui/Button';
 import { Drawer } from '../../components/ui/Drawer';
 import { SelectField, TextAreaField, TextField } from '../../components/ui/Field';
-import { NoticeBanner } from '../../components/ui/NoticeBanner';
+import { GoogleDriveMark } from '../../components/ui/GoogleDriveMark';
 import './UploadDocumentModal.css';
+
+export interface UploadDocumentPreset {
+  loanId?: string;
+  loanName?: string;
+  title?: string;
+  category?: DocumentCategory;
+  issuer?: string;
+  driveFolder?: string;
+  checklistKey?: string;
+}
 
 interface UploadDocumentModalProps {
   open: boolean;
   onClose: () => void;
+  preset?: UploadDocumentPreset;
 }
 
-export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps) {
-  const { workspace, addDocument } = useHousehold();
+export function UploadDocumentModal({
+  open,
+  onClose,
+  preset,
+}: UploadDocumentModalProps) {
+  const {
+    workspace,
+    isLiveFirestore,
+    driveSessionActive,
+    driveBusy,
+    driveStatusMessage,
+    driveError,
+    clearDriveError,
+    connectGoogleDrive,
+    uploadDocumentWithDrive,
+  } = useHousehold();
+
+  const isLoanUpload = Boolean(preset?.loanId);
+  const rootName = workspace.household.drive.rootFolderName.trim() || 'Homefolio Vault';
+
+  // Non-loan uploads use general household Drive folders (loans always upload per loan account)
+  const generalFolders = DRIVE_FOLDERS.filter(
+    (folder) => !folder.endsWith('/Loans')
+  ).map((folder) => {
+    const leaf = folder.split('/').pop() ?? folder;
+    return `/${rootName}/${leaf}`;
+  });
+
   const [dragging, setDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sanitizedName, setSanitizedName] = useState('');
   const [fileError, setFileError] = useState('');
 
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<DocumentCategory>('policy_document');
-  const [issuer, setIssuer] = useState('');
-  const [driveFolder, setDriveFolder] = useState<string>(DRIVE_FOLDERS[0]);
+  const [title, setTitle] = useState(preset?.title ?? '');
+  const [category, setCategory] = useState<DocumentCategory>(
+    preset?.category ?? (isLoanUpload ? 'loan_statement' : 'policy_document')
+  );
+  const [issuer, setIssuer] = useState(preset?.issuer ?? '');
+  const [driveFolder, setDriveFolder] = useState<string>(
+    preset?.driveFolder ?? generalFolders[0] ?? `/${rootName}/Identity & General`
+  );
   const [ownerLabelId, setOwnerLabelId] = useState(workspace.ownerLabels[0]?.id ?? '');
   const [effectiveDate, setEffectiveDate] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
-  const [links, setLinks] = useState<DocumentLink[]>([]);
+  const [links, setLinks] = useState<DocumentLink[]>(() =>
+    preset?.loanId ? [{ entityType: 'loan', entityId: preset.loanId }] : []
+  );
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+
+  const targetLoan = preset?.loanId
+    ? workspace.loans.find((l) => l.id === preset.loanId)
+    : undefined;
+  const resolvedLoanName = preset?.loanName ?? targetLoan?.name;
 
   const handleFile = (file: File | undefined) => {
     setFileError('');
@@ -83,9 +134,11 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
   const isLinked = (entityType: DocumentLink['entityType'], entityId: string) =>
     links.some((l) => l.entityType === entityType && l.entityId === entityId);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    clearDriveError();
+
     if (!selectedFile) {
       setError('Select a PDF or image file (max 10 MB) to upload.');
       return;
@@ -103,58 +156,136 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
       return;
     }
 
-    const previewUrl = URL.createObjectURL(selectedFile);
-    addDocument({
+    const finalLinks: DocumentLink[] = preset?.loanId
+      ? [{ entityType: 'loan', entityId: preset.loanId }]
+      : links.filter((l) => l.entityType !== 'loan');
+
+    const saved = await uploadDocumentWithDrive({
+      file: selectedFile,
+      fileName: sanitizedName,
       title: title.trim(),
       category,
       issuer: issuer.trim() || 'Household upload',
-      fileName: sanitizedName,
-      driveFileId: generateSecureId('drv'),
       driveFolder,
-      mimeType: selectedFile.type,
-      fileSizeBytes: selectedFile.size,
       ownerLabelId,
-      links,
+      links: finalLinks,
+      loanId: preset?.loanId,
+      checklistKey: preset?.checklistKey,
       effectiveDate: effectiveDate || undefined,
       expiryDate: expiryDate || undefined,
       notes: notes.trim() || undefined,
-      syncStatus: 'local_session',
-      localPreviewUrl: previewUrl,
     });
 
-    setSelectedFile(null);
-    setSanitizedName('');
-    setTitle('');
-    setIssuer('');
-    setEffectiveDate('');
-    setExpiryDate('');
-    setLinks([]);
-    setNotes('');
-    onClose();
+    if (saved) {
+      onClose();
+    }
   };
+
+  const activeError = error || driveError;
+  const hasLinkableRecords =
+    workspace.policies.length > 0 || workspace.investments.length > 0;
 
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      title="Upload Document to Google Drive"
-      subtitle="Private household folder · Allowed: PDF, PNG, JPG, WEBP up to 10 MB"
+      title={isLoanUpload ? 'Upload Loan Document' : 'Upload Document'}
+      subtitle={
+        resolvedLoanName
+          ? `${resolvedLoanName} · Stored in dedicated Google Drive folder`
+          : 'Stored in Google Drive · Metadata encrypted in Homefolio'
+      }
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={driveBusy}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit" form="upload-doc-form">
-            Save to Vault
+          <Button
+            variant="primary"
+            type="submit"
+            form="upload-doc-form"
+            disabled={driveBusy}
+          >
+            {driveBusy ? (
+              <>
+                <Loader2 size={14} className="upload-spin" /> Uploading…
+              </>
+            ) : isLiveFirestore ? (
+              <>
+                <GoogleDriveMark size={14} /> Upload to Google Drive
+              </>
+            ) : (
+              'Save Document'
+            )}
           </Button>
         </>
       }
     >
-      <form id="upload-doc-form" className="form-stack" onSubmit={handleSubmit} noValidate>
-        <NoticeBanner tone="info" icon={<HardDrive size={16} />}>
-          Files stay in local session memory until Google Drive sync is connected.
-          Filenames are sanitized and assigned a random unpredictable Drive reference ID.
-        </NoticeBanner>
+      <form
+        id="upload-doc-form"
+        className="form-stack"
+        onSubmit={(e) => void handleSubmit(e)}
+        noValidate
+      >
+        {/* Dedicated Google Drive Destination & Storage Model Strip */}
+        <div
+          className={`upload-drive-dest ${driveSessionActive ? 'is-live' : ''}`.trim()}
+        >
+          <div className="upload-drive-dest-top">
+            <span className="upload-drive-mark-box" aria-hidden="true">
+              <GoogleDriveMark size={18} />
+            </span>
+            <div className="upload-drive-dest-copy">
+              <div className="upload-drive-dest-status">
+                <span
+                  className={`upload-drive-dot ${driveSessionActive ? 'is-live' : ''}`.trim()}
+                  aria-hidden="true"
+                />
+                <span>
+                  {!isLiveFirestore
+                    ? 'Local preview mode'
+                    : driveSessionActive
+                      ? 'Google Drive connected'
+                      : 'Google Drive connects on upload'}
+                </span>
+              </div>
+              <div className="upload-drive-dest-path" title={driveFolder}>
+                <Folder size={12} aria-hidden="true" />
+                <span>{driveFolder}</span>
+              </div>
+            </div>
+            {isLiveFirestore && !driveSessionActive ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                type="button"
+                disabled={driveBusy}
+                onClick={() => {
+                  clearDriveError();
+                  void connectGoogleDrive(
+                    preset?.loanId ? { loanId: preset.loanId } : undefined
+                  );
+                }}
+              >
+                Connect now
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="upload-drive-dest-foot">
+            {driveBusy && driveStatusMessage ? (
+              <span className="upload-drive-progress">
+                <Loader2 size={12} className="upload-spin" /> {driveStatusMessage}
+              </span>
+            ) : (
+              <span>
+                <Lock size={11} aria-hidden="true" /> File uploads unencrypted to your
+                private Drive folder (readable anytime in Drive); metadata is stored
+                encrypted in Firestore.
+              </span>
+            )}
+          </div>
+        </div>
 
         {!selectedFile ? (
           <label
@@ -170,6 +301,7 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
               type="file"
               accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
               onChange={onFileInput}
+              disabled={driveBusy}
             />
             <UploadCloud size={26} className="text-positive" />
             <strong style={{ fontSize: '0.9rem' }}>
@@ -196,6 +328,7 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
               variant="ghost"
               size="icon"
               aria-label="Remove selected file"
+              disabled={driveBusy}
               onClick={() => {
                 setSelectedFile(null);
                 setSanitizedName('');
@@ -216,9 +349,14 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
           id="doc-title"
           label="Document title"
           required
-          placeholder="e.g. SBI Home Loan Statement — Dec 2026"
+          placeholder={
+            isLoanUpload
+              ? 'e.g. Sanction Letter or Loan Statement — Dec 2026'
+              : 'e.g. HDFC Ergo Policy Bond — FY26'
+          }
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          disabled={driveBusy}
         />
 
         <div className="form-grid-2">
@@ -227,6 +365,7 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
             label="Category"
             value={category}
             onChange={(e) => setCategory(e.target.value as DocumentCategory)}
+            disabled={driveBusy}
           >
             {(Object.keys(DOCUMENT_CATEGORY_LABELS) as DocumentCategory[]).map((key) => (
               <option key={key} value={key}>
@@ -241,28 +380,33 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
             placeholder="e.g. HDFC Bank, SBI Life, CAMS"
             value={issuer}
             onChange={(e) => setIssuer(e.target.value)}
+            disabled={driveBusy}
           />
         </div>
 
-        <div className="form-grid-2">
-          <SelectField
-            id="doc-folder"
-            label="Google Drive subfolder"
-            value={driveFolder}
-            onChange={(e) => setDriveFolder(e.target.value)}
-          >
-            {DRIVE_FOLDERS.map((folder) => (
-              <option key={folder} value={folder}>
-                {folder}
-              </option>
-            ))}
-          </SelectField>
+        <div className={isLoanUpload ? undefined : 'form-grid-2'}>
+          {!isLoanUpload ? (
+            <SelectField
+              id="doc-folder"
+              label="Google Drive subfolder"
+              value={driveFolder}
+              onChange={(e) => setDriveFolder(e.target.value)}
+              disabled={driveBusy}
+            >
+              {generalFolders.map((folder) => (
+                <option key={folder} value={folder}>
+                  {folder}
+                </option>
+              ))}
+            </SelectField>
+          ) : null}
 
           <SelectField
             id="doc-owner"
             label="Owner label"
             value={ownerLabelId}
             onChange={(e) => setOwnerLabelId(e.target.value)}
+            disabled={driveBusy}
           >
             {workspace.ownerLabels.map((o) => (
               <option key={o.id} value={o.id}>
@@ -279,6 +423,7 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
             type="date"
             value={effectiveDate}
             onChange={(e) => setEffectiveDate(e.target.value)}
+            disabled={driveBusy}
           />
           <TextField
             id="doc-exp"
@@ -286,78 +431,73 @@ export function UploadDocumentModal({ open, onClose }: UploadDocumentModalProps)
             type="date"
             value={expiryDate}
             onChange={(e) => setExpiryDate(e.target.value)}
+            disabled={driveBusy}
           />
         </div>
 
-        {/* Multi-link to financial records */}
-        <div className="field">
-          <span className="field-label">
-            Link to financial records ({links.length} selected)
-          </span>
-          <div className="multi-pick-list" style={{ maxHeight: 200 }}>
-            {workspace.loans.length > 0 ? (
-              <>
-                <div className="upload-link-group-label">Loans</div>
-                {workspace.loans.map((l) => (
-                  <label key={l.id} className="multi-pick-item">
-                    <input
-                      type="checkbox"
-                      checked={isLinked('loan', l.id)}
-                      onChange={() => toggleLink({ entityType: 'loan', entityId: l.id })}
-                    />
-                    <span className="truncate">{l.name}</span>
-                  </label>
-                ))}
-              </>
-            ) : null}
-            {workspace.policies.length > 0 ? (
-              <>
-                <div className="upload-link-group-label">Insurance</div>
-                {workspace.policies.map((p) => (
-                  <label key={p.id} className="multi-pick-item">
-                    <input
-                      type="checkbox"
-                      checked={isLinked('insurance', p.id)}
-                      onChange={() =>
-                        toggleLink({ entityType: 'insurance', entityId: p.id })
-                      }
-                    />
-                    <span className="truncate">{p.policyName}</span>
-                  </label>
-                ))}
-              </>
-            ) : null}
-            {workspace.investments.length > 0 ? (
-              <>
-                <div className="upload-link-group-label">Investments</div>
-                {workspace.investments.map((i) => (
-                  <label key={i.id} className="multi-pick-item">
-                    <input
-                      type="checkbox"
-                      checked={isLinked('investment', i.id)}
-                      onChange={() =>
-                        toggleLink({ entityType: 'investment', entityId: i.id })
-                      }
-                    />
-                    <span className="truncate">{i.name}</span>
-                  </label>
-                ))}
-              </>
-            ) : null}
+        {/* Non-loan uploads may optionally link to Insurance / Investments; loan docs always upload per loan account */}
+        {!isLoanUpload && hasLinkableRecords ? (
+          <div className="field">
+            <span className="field-label">
+              Link to insurance or investments ({links.length} selected)
+            </span>
+            <div className="multi-pick-list" style={{ maxHeight: 180 }}>
+              {workspace.policies.length > 0 ? (
+                <>
+                  <div className="upload-link-group-label">Insurance</div>
+                  {workspace.policies.map((p) => (
+                    <label key={p.id} className="multi-pick-item">
+                      <input
+                        type="checkbox"
+                        checked={isLinked('insurance', p.id)}
+                        onChange={() =>
+                          toggleLink({ entityType: 'insurance', entityId: p.id })
+                        }
+                        disabled={driveBusy}
+                      />
+                      <span className="truncate">{p.policyName}</span>
+                    </label>
+                  ))}
+                </>
+              ) : null}
+              {workspace.investments.length > 0 ? (
+                <>
+                  <div className="upload-link-group-label">Investments</div>
+                  {workspace.investments.map((i) => (
+                    <label key={i.id} className="multi-pick-item">
+                      <input
+                        type="checkbox"
+                        checked={isLinked('investment', i.id)}
+                        onChange={() =>
+                          toggleLink({ entityType: 'investment', entityId: i.id })
+                        }
+                        disabled={driveBusy}
+                      />
+                      <span className="truncate">{i.name}</span>
+                    </label>
+                  ))}
+                </>
+              ) : null}
+            </div>
+            <span className="field-hint">
+              To upload loan documents, open the specific loan account so files are stored
+              in that loan’s dedicated Drive folder.
+            </span>
           </div>
-        </div>
+        ) : null}
 
         <TextAreaField
           id="doc-notes"
           label="Notes (optional)"
-          placeholder="e.g. Contains signed reducing sum-assured schedule on page 4"
+          placeholder="e.g. Signed sanction terms with 8.45% floating spread"
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
+          disabled={driveBusy}
         />
 
-        {error ? (
+        {activeError ? (
           <span className="field-error" role="alert">
-            {error}
+            {activeError}
           </span>
         ) : null}
       </form>

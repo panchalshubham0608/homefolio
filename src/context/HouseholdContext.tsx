@@ -72,6 +72,21 @@ import {
   isWebAuthnPasskeySupported,
   suggestPasskeyDeviceLabel,
 } from '../services/vaultPasskey';
+import {
+  downloadDriveFileBlob,
+  ensureHouseholdDriveFolders,
+  ensureLoanDedicatedDriveFolder,
+  ensureSubfolderPathInDrive,
+  requestGoogleDriveAccess,
+  shareDriveFolderPrivately,
+  trashDriveFile,
+  uploadFileToDriveFolder,
+  type DriveAccessSession,
+} from '../services/googleDriveService';
+import {
+  buildLoanDriveFolderName,
+  buildLoanDriveFolderPath,
+} from '../features/loans/loanDocuments';
 import type {
   AuthMode,
   DocumentLink,
@@ -139,6 +154,22 @@ export type NewDocumentInput = Omit<
   'id' | 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy' | 'uploadedAt'
 >;
 
+export interface UploadDocumentPayload {
+  file: File;
+  fileName: string;
+  title: string;
+  category: HouseholdDocument['category'];
+  issuer: string;
+  driveFolder: string;
+  ownerLabelId: string;
+  links: DocumentLink[];
+  loanId?: string;
+  checklistKey?: string;
+  effectiveDate?: string;
+  expiryDate?: string;
+  notes?: string;
+}
+
 export type NewReminderInput = Omit<
   Reminder,
   'id' | 'createdAt' | 'createdBy' | 'status' | 'completedAt' | 'completedBy'
@@ -179,6 +210,21 @@ interface HouseholdContextValue {
   passkeySupported: boolean;
   householdPasskeys: PasskeyWrappedSlot[];
   passkeyEnrollment: PasskeyEnrollmentState | null;
+  driveSessionActive: boolean;
+  driveBusy: boolean;
+  driveStatusMessage: string;
+  driveError: string;
+  clearDriveError: () => void;
+  connectGoogleDrive: (options?: { loanId?: string }) => Promise<boolean>;
+  uploadDocumentWithDrive: (
+    payload: UploadDocumentPayload
+  ) => Promise<HouseholdDocument | null>;
+  replaceDocumentFileWithDrive: (
+    docId: string,
+    file: File,
+    safeName: string
+  ) => Promise<boolean>;
+  loadDriveDocumentPreview: (docId: string) => Promise<string | null>;
   setupHouseholdVault: (passphrase: string) => Promise<boolean>;
   acknowledgeRecoveryKey: () => void;
   unlockVault: (
@@ -385,6 +431,10 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   >({});
   const [passkeyEnrollment, setPasskeyEnrollment] =
     useState<PasskeyEnrollmentState | null>(null);
+  const [driveSessionActive, setDriveSessionActive] = useState(false);
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveStatusMessage, setDriveStatusMessage] = useState('');
+  const [driveError, setDriveError] = useState('');
 
   const passkeySupported = useMemo(() => isWebAuthnPasskeySupported(), []);
   const householdPasskeys = useMemo(
@@ -415,12 +465,14 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   const activeBlobUrlsRef = useRef<Set<string>>(new Set());
   const localDocPreviewMapRef = useRef<Map<string, string>>(new Map());
   const firebaseUserRef = useRef<User | null>(null);
+  const driveSessionRef = useRef<DriveAccessSession | null>(null);
 
   const isLiveFirestore = Boolean(activeHouseholdId && authUser);
 
   const clearAuthError = useCallback(() => setAuthError(''), []);
   const clearSyncError = useCallback(() => setSyncError(''), []);
   const clearVaultError = useCallback(() => setVaultError(''), []);
+  const clearDriveError = useCallback(() => setDriveError(''), []);
 
   const setActiveVaultKey = useCallback((key: CryptoKey | null) => {
     vaultKeyRef.current = key;
@@ -439,6 +491,10 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     setVaultKey(null);
     setPendingRecoveryKey(null);
     disposePasskeyEnrollment();
+    driveSessionRef.current = null;
+    setDriveSessionActive(false);
+    setDriveStatusMessage('');
+    setDriveError('');
     setVaultError('');
     plaintextCountsRef.current = {};
     setUnencryptedRecordCount(0);
@@ -2418,6 +2474,19 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         activeBlobUrlsRef.current.delete(target.localPreviewUrl);
         localDocPreviewMapRef.current.delete(id);
       }
+      if (
+        target?.syncStatus === 'drive_synced' &&
+        target.driveFileId &&
+        driveSessionRef.current &&
+        driveSessionRef.current.expiresAtMs > Date.now()
+      ) {
+        void trashDriveFile(
+          driveSessionRef.current.accessToken,
+          target.driveFileId
+        ).catch(() => {
+          // Best-effort soft-trash in Google Drive
+        });
+      }
       setWorkspace((prev) => ({
         ...prev,
         documents: prev.documents.filter((d) => d.id !== id),
@@ -2430,6 +2499,525 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }
     },
     [canWrite, activeHouseholdId, runPersist]
+  );
+
+  // Google Drive least-privilege (`drive.file`) session, folder & upload helpers
+  const getValidDriveToken = useCallback(async (interactive: boolean): Promise<string | null> => {
+    const existing = driveSessionRef.current;
+    if (existing && existing.expiresAtMs > Date.now() + 60_000) {
+      return existing.accessToken;
+    }
+    driveSessionRef.current = null;
+    setDriveSessionActive(false);
+    if (!interactive) return null;
+    const fbUser = firebaseUserRef.current;
+    if (!fbUser) {
+      throw new Error('Sign in with Google to connect your private Google Drive folder.');
+    }
+    const next = await requestGoogleDriveAccess(fbUser);
+    driveSessionRef.current = next;
+    setDriveSessionActive(true);
+    return next.accessToken;
+  }, []);
+
+  const persistDriveConfig = useCallback(
+    (updates: { rootFolderId: string; loansFolderId?: string; sharedCount?: number }) => {
+      const prevDrive = workspaceRef.current.household.drive;
+      const maskedId =
+        updates.rootFolderId.length > 8
+          ? `${updates.rootFolderId.slice(0, 4)}•••••${updates.rootFolderId.slice(-4)}`
+          : updates.rootFolderId;
+      const nextDrive = {
+        ...prevDrive,
+        connected: true,
+        providerLabel: 'Google Drive (Connected)',
+        rootFolderId: updates.rootFolderId,
+        ...(updates.loansFolderId ? { loansFolderId: updates.loansFolderId } : {}),
+        rootFolderIdMasked: maskedId,
+        sharedWithMemberCount:
+          updates.sharedCount ?? prevDrive.sharedWithMemberCount,
+        lastSyncedAt: todayISO(),
+      };
+      setWorkspace((curr) => ({
+        ...curr,
+        household: { ...curr.household, drive: nextDrive },
+      }));
+      if (activeHouseholdId && canManageHousehold) {
+        runPersist(
+          saveHouseholdFields(activeHouseholdId, { drive: nextDrive }),
+          'Failed to save Google Drive folder metadata.'
+        );
+      }
+    },
+    [activeHouseholdId, canManageHousehold, runPersist]
+  );
+
+  const connectGoogleDrive = useCallback(
+    async (options?: { loanId?: string }): Promise<boolean> => {
+      setDriveError('');
+      setDriveBusy(true);
+      try {
+        setDriveStatusMessage('Waiting for Google Drive permission…');
+        const token = await getValidDriveToken(true);
+        if (!token) return false;
+        const hh = workspaceRef.current.household;
+        const rootName = hh.drive.rootFolderName.trim() || 'Homefolio Vault';
+
+        let rootFolderId = hh.drive.rootFolderId;
+        let loansFolderId = hh.drive.loansFolderId;
+
+        if (options?.loanId) {
+          const targetLoan = workspaceRef.current.loans.find(
+            (l) => l.id === options.loanId
+          );
+          if (targetLoan) {
+            setDriveStatusMessage(`Setting up folder for ${targetLoan.name}…`);
+            const loanFolderName = buildLoanDriveFolderName(targetLoan);
+            const resolved = await ensureLoanDedicatedDriveFolder(token, {
+              rootFolderName: rootName,
+              existingRootFolderId: rootFolderId,
+              existingLoansFolderId: loansFolderId,
+              existingLoanFolderId: targetLoan.driveFolderId,
+              loanFolderName,
+            });
+            rootFolderId = resolved.rootFolderId;
+            loansFolderId = resolved.loansFolderId;
+
+            if (
+              canWrite &&
+              (targetLoan.driveFolderId !== resolved.loanFolderId ||
+                targetLoan.driveFolderName !== loanFolderName)
+            ) {
+              const updatedLoan: Loan = {
+                ...targetLoan,
+                driveFolderId: resolved.loanFolderId,
+                driveFolderName: loanFolderName,
+                updatedAt: todayISO(),
+                updatedBy: actorName,
+              };
+              setWorkspace((curr) => ({
+                ...curr,
+                loans: curr.loans.map((l) =>
+                  l.id === targetLoan.id ? updatedLoan : l
+                ),
+              }));
+              if (activeHouseholdId) {
+                runPersist(
+                  saveLoanDoc(activeHouseholdId, updatedLoan, vaultKeyRef.current),
+                  'Failed to save loan Drive folder reference.'
+                );
+              }
+            }
+          }
+        }
+
+        if (!rootFolderId || !loansFolderId) {
+          setDriveStatusMessage(`Setting up /${rootName} in Google Drive…`);
+          const ensured = await ensureHouseholdDriveFolders(token, {
+            rootFolderName: rootName,
+            existingRootFolderId: rootFolderId,
+            existingLoansFolderId: loansFolderId,
+          });
+          rootFolderId = ensured.rootFolderId;
+          loansFolderId = ensured.loansFolderId;
+        }
+
+        // Privately share household root folder with other family members granted Drive access
+        let sharedCount = 1;
+        const eligibleOthers = workspaceRef.current.members.filter(
+          (m) =>
+            m.status === 'active' &&
+            m.driveAccessGranted &&
+            m.uid !== authUser?.uid &&
+            Boolean(m.email)
+        );
+        if (eligibleOthers.length > 0) {
+          setDriveStatusMessage('Syncing private family folder permissions…');
+        }
+        for (const member of eligibleOthers) {
+          try {
+            await shareDriveFolderPrivately(
+              token,
+              rootFolderId,
+              member.email,
+              member.role === 'viewer' ? 'reader' : 'writer'
+            );
+            sharedCount += 1;
+          } catch {
+            // Non-fatal: continue even if sharing a specific email fails
+          }
+        }
+
+        persistDriveConfig({ rootFolderId, loansFolderId, sharedCount });
+        return true;
+      } catch (err: unknown) {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not connect Google Drive. Please try again.'
+        );
+        return false;
+      } finally {
+        setDriveStatusMessage('');
+        setDriveBusy(false);
+      }
+    },
+    [
+      actorName,
+      activeHouseholdId,
+      authUser?.uid,
+      canWrite,
+      getValidDriveToken,
+      persistDriveConfig,
+      runPersist,
+    ]
+  );
+
+  const uploadDocumentWithDrive = useCallback(
+    async (payload: UploadDocumentPayload): Promise<HouseholdDocument | null> => {
+      if (!canWrite) return null;
+      setDriveError('');
+      setDriveBusy(true);
+      let previewUrl: string | null = null;
+      try {
+        const hh = workspaceRef.current.household;
+        const rootName = hh.drive.rootFolderName.trim() || 'Homefolio Vault';
+
+        const inferredLoanId =
+          payload.loanId ??
+          (payload.links.length === 1 && payload.links[0].entityType === 'loan'
+            ? payload.links[0].entityId
+            : undefined);
+        const linkedLoan = inferredLoanId
+          ? workspaceRef.current.loans.find((l) => l.id === inferredLoanId)
+          : undefined;
+
+        const targetFolderPath = linkedLoan
+          ? buildLoanDriveFolderPath(rootName, linkedLoan)
+          : payload.driveFolder;
+
+        if (isLiveFirestore) {
+          if (!firebaseUserRef.current) {
+            setDriveError('Sign in with Google to upload documents to Google Drive.');
+            return null;
+          }
+          setDriveStatusMessage('Connecting to Google Drive…');
+          const token = await getValidDriveToken(true);
+          if (!token) return null;
+
+          let targetFolderId: string;
+          if (linkedLoan) {
+            setDriveStatusMessage(`Preparing folder for ${linkedLoan.name}…`);
+            const loanFolderName = buildLoanDriveFolderName(linkedLoan);
+            const resolved = await ensureLoanDedicatedDriveFolder(token, {
+              rootFolderName: rootName,
+              existingRootFolderId: hh.drive.rootFolderId,
+              existingLoansFolderId: hh.drive.loansFolderId,
+              existingLoanFolderId: linkedLoan.driveFolderId,
+              loanFolderName,
+            });
+            targetFolderId = resolved.loanFolderId;
+            persistDriveConfig({
+              rootFolderId: resolved.rootFolderId,
+              loansFolderId: resolved.loansFolderId,
+            });
+            if (
+              linkedLoan.driveFolderId !== resolved.loanFolderId ||
+              linkedLoan.driveFolderName !== loanFolderName
+            ) {
+              const updatedLoan: Loan = {
+                ...linkedLoan,
+                driveFolderId: resolved.loanFolderId,
+                driveFolderName: loanFolderName,
+                updatedAt: todayISO(),
+                updatedBy: actorName,
+              };
+              setWorkspace((curr) => ({
+                ...curr,
+                loans: curr.loans.map((l) =>
+                  l.id === linkedLoan.id ? updatedLoan : l
+                ),
+              }));
+              if (activeHouseholdId) {
+                runPersist(
+                  saveLoanDoc(activeHouseholdId, updatedLoan, vaultKeyRef.current),
+                  'Failed to save loan Drive folder reference.'
+                );
+              }
+            }
+          } else {
+            setDriveStatusMessage('Preparing Google Drive folder…');
+            const ensured = await ensureSubfolderPathInDrive(token, {
+              rootFolderName: rootName,
+              existingRootFolderId: hh.drive.rootFolderId,
+              folderPath: targetFolderPath,
+            });
+            targetFolderId = ensured.targetFolderId;
+            persistDriveConfig({ rootFolderId: ensured.rootFolderId });
+          }
+
+          setDriveStatusMessage(`Uploading ${payload.fileName} to Google Drive…`);
+          const uploaded = await uploadFileToDriveFolder(token, {
+            file: payload.file,
+            fileName: payload.fileName,
+            parentFolderId: targetFolderId,
+            description: payload.title.trim(),
+          });
+
+          previewUrl = URL.createObjectURL(payload.file);
+          return addDocument({
+            title: payload.title.trim(),
+            category: payload.category,
+            issuer: payload.issuer.trim() || 'Household upload',
+            fileName: payload.fileName,
+            driveFileId: uploaded.id,
+            driveFolder: targetFolderPath,
+            driveFolderId: targetFolderId,
+            driveWebViewLink: uploaded.webViewLink,
+            checklistKey: payload.checklistKey,
+            mimeType: payload.file.type,
+            fileSizeBytes: payload.file.size,
+            ownerLabelId: payload.ownerLabelId,
+            links: payload.links,
+            effectiveDate: payload.effectiveDate || undefined,
+            expiryDate: payload.expiryDate || undefined,
+            notes: payload.notes?.trim() || undefined,
+            syncStatus: 'drive_synced',
+            localPreviewUrl: previewUrl,
+          });
+        }
+
+        // Offline / local preview mode only (when Firebase is not configured)
+        previewUrl = URL.createObjectURL(payload.file);
+        return addDocument({
+          title: payload.title.trim(),
+          category: payload.category,
+          issuer: payload.issuer.trim() || 'Household upload',
+          fileName: payload.fileName,
+          driveFileId: generateSecureId('drv'),
+          driveFolder: targetFolderPath,
+          checklistKey: payload.checklistKey,
+          mimeType: payload.file.type,
+          fileSizeBytes: payload.file.size,
+          ownerLabelId: payload.ownerLabelId,
+          links: payload.links,
+          effectiveDate: payload.effectiveDate || undefined,
+          expiryDate: payload.expiryDate || undefined,
+          notes: payload.notes?.trim() || undefined,
+          syncStatus: 'local_session',
+          localPreviewUrl: previewUrl,
+        });
+      } catch (err: unknown) {
+        if (previewUrl) {
+          URL.revokeObjectURL(previewUrl);
+        }
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Document upload to Google Drive failed. Please try again.'
+        );
+        return null;
+      } finally {
+        setDriveStatusMessage('');
+        setDriveBusy(false);
+      }
+    },
+    [
+      actorName,
+      activeHouseholdId,
+      addDocument,
+      canWrite,
+      getValidDriveToken,
+      isLiveFirestore,
+      persistDriveConfig,
+      runPersist,
+    ]
+  );
+
+  const replaceDocumentFileWithDrive = useCallback(
+    async (docId: string, file: File, safeName: string): Promise<boolean> => {
+      if (!canWrite) return false;
+      const existing = workspaceRef.current.documents.find((d) => d.id === docId);
+      if (!existing) return false;
+
+      setDriveError('');
+      setDriveBusy(true);
+      let nextPreviewUrl: string | null = null;
+      try {
+        if (isLiveFirestore) {
+          if (!firebaseUserRef.current) {
+            setDriveError('Sign in with Google to replace files in Google Drive.');
+            return false;
+          }
+          setDriveStatusMessage('Connecting to Google Drive…');
+          const token = await getValidDriveToken(true);
+          if (!token) return false;
+
+          const hh = workspaceRef.current.household;
+          const rootName = hh.drive.rootFolderName.trim() || 'Homefolio Vault';
+          let targetFolderId = existing.driveFolderId;
+
+          if (!targetFolderId) {
+            const loanLink = existing.links.find((l) => l.entityType === 'loan');
+            const linkedLoan = loanLink
+              ? workspaceRef.current.loans.find((l) => l.id === loanLink.entityId)
+              : undefined;
+            if (linkedLoan) {
+              setDriveStatusMessage(`Preparing folder for ${linkedLoan.name}…`);
+              const loanFolderName = buildLoanDriveFolderName(linkedLoan);
+              const resolved = await ensureLoanDedicatedDriveFolder(token, {
+                rootFolderName: rootName,
+                existingRootFolderId: hh.drive.rootFolderId,
+                existingLoansFolderId: hh.drive.loansFolderId,
+                existingLoanFolderId: linkedLoan.driveFolderId,
+                loanFolderName,
+              });
+              targetFolderId = resolved.loanFolderId;
+              persistDriveConfig({
+                rootFolderId: resolved.rootFolderId,
+                loansFolderId: resolved.loansFolderId,
+              });
+            } else {
+              setDriveStatusMessage('Preparing Google Drive folder…');
+              const ensured = await ensureSubfolderPathInDrive(token, {
+                rootFolderName: rootName,
+                existingRootFolderId: hh.drive.rootFolderId,
+                folderPath: existing.driveFolder,
+              });
+              targetFolderId = ensured.targetFolderId;
+              persistDriveConfig({ rootFolderId: ensured.rootFolderId });
+            }
+          }
+
+          setDriveStatusMessage(`Uploading ${safeName} to Google Drive…`);
+          const uploaded = await uploadFileToDriveFolder(token, {
+            file,
+            fileName: safeName,
+            parentFolderId: targetFolderId,
+            description: existing.title,
+          });
+
+          const previousDriveFileId =
+            existing.syncStatus === 'drive_synced' ? existing.driveFileId : undefined;
+          const today = todayISO();
+          nextPreviewUrl = URL.createObjectURL(file);
+
+          if (existing.localPreviewUrl) {
+            URL.revokeObjectURL(existing.localPreviewUrl);
+            activeBlobUrlsRef.current.delete(existing.localPreviewUrl);
+            localDocPreviewMapRef.current.delete(docId);
+          }
+          activeBlobUrlsRef.current.add(nextPreviewUrl);
+          localDocPreviewMapRef.current.set(docId, nextPreviewUrl);
+
+          const updated: HouseholdDocument = {
+            ...existing,
+            fileName: safeName,
+            driveFileId: uploaded.id,
+            driveFolderId: targetFolderId,
+            driveWebViewLink: uploaded.webViewLink,
+            mimeType: file.type,
+            fileSizeBytes: file.size,
+            localPreviewUrl: nextPreviewUrl,
+            syncStatus: 'drive_synced',
+            uploadedAt: today,
+            updatedAt: today,
+            updatedBy: actorName,
+          };
+
+          setWorkspace((prev) => ({
+            ...prev,
+            documents: prev.documents.map((d) => (d.id === docId ? updated : d)),
+          }));
+          if (activeHouseholdId) {
+            runPersist(
+              saveDocumentMeta(activeHouseholdId, updated, vaultKeyRef.current),
+              'Failed to update document metadata.'
+            );
+          }
+          if (previousDriveFileId && previousDriveFileId !== uploaded.id) {
+            void trashDriveFile(token, previousDriveFileId).catch(() => {
+              // Best-effort cleanup of replaced Drive file
+            });
+          }
+          return true;
+        }
+
+        // Local preview mode fallback
+        nextPreviewUrl = URL.createObjectURL(file);
+        replaceDocumentFile(docId, {
+          fileName: safeName,
+          driveFileId: generateSecureId('drv'),
+          mimeType: file.type,
+          fileSizeBytes: file.size,
+          localPreviewUrl: nextPreviewUrl,
+        });
+        return true;
+      } catch (err: unknown) {
+        if (nextPreviewUrl) {
+          URL.revokeObjectURL(nextPreviewUrl);
+        }
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not replace file in Google Drive. Please try again.'
+        );
+        return false;
+      } finally {
+        setDriveStatusMessage('');
+        setDriveBusy(false);
+      }
+    },
+    [
+      actorName,
+      activeHouseholdId,
+      canWrite,
+      getValidDriveToken,
+      isLiveFirestore,
+      persistDriveConfig,
+      replaceDocumentFile,
+      runPersist,
+    ]
+  );
+
+  const loadDriveDocumentPreview = useCallback(
+    async (docId: string): Promise<string | null> => {
+      const target = workspaceRef.current.documents.find((d) => d.id === docId);
+      if (!target) return null;
+      if (target.localPreviewUrl) return target.localPreviewUrl;
+      if (target.syncStatus !== 'drive_synced' || !target.driveFileId) return null;
+
+      setDriveError('');
+      setDriveBusy(true);
+      try {
+        setDriveStatusMessage('Connecting to Google Drive…');
+        const token = await getValidDriveToken(true);
+        if (!token) return null;
+        setDriveStatusMessage(`Loading ${target.fileName} from Google Drive…`);
+        const blob = await downloadDriveFileBlob(token, target.driveFileId);
+        const url = URL.createObjectURL(blob);
+        activeBlobUrlsRef.current.add(url);
+        localDocPreviewMapRef.current.set(docId, url);
+        setWorkspace((prev) => ({
+          ...prev,
+          documents: prev.documents.map((d) =>
+            d.id === docId ? { ...d, localPreviewUrl: url } : d
+          ),
+        }));
+        return url;
+      } catch (err: unknown) {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load document from Google Drive.'
+        );
+        return null;
+      } finally {
+        setDriveStatusMessage('');
+        setDriveBusy(false);
+      }
+    },
+    [getValidDriveToken]
   );
 
   // Reminders
@@ -2621,6 +3209,15 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     passkeySupported,
     householdPasskeys,
     passkeyEnrollment,
+    driveSessionActive,
+    driveBusy,
+    driveStatusMessage,
+    driveError,
+    clearDriveError,
+    connectGoogleDrive,
+    uploadDocumentWithDrive,
+    replaceDocumentFileWithDrive,
+    loadDriveDocumentPreview,
     setupHouseholdVault,
     acknowledgeRecoveryKey,
     unlockVault,

@@ -41,6 +41,7 @@ import { SelectField, TextField } from '../../components/ui/Field';
 import { Modal } from '../../components/ui/Modal';
 import { NoticeBanner } from '../../components/ui/NoticeBanner';
 import { NewPassphraseFields } from '../../components/vault/NewPassphraseFields';
+import { DriveConnectCard } from '../documents/DriveConnectCard';
 import { ContactFormModal } from './ContactFormModal';
 import './SettingsView.css';
 
@@ -211,7 +212,7 @@ export function SettingsView({
       label: 'Document Storage',
       description: workspace.household.drive.connected
         ? 'Google Drive · Connected'
-        : 'Google Drive · Coming soon',
+        : 'Google Drive · Not connected',
       icon: FolderLock,
     },
     {
@@ -733,36 +734,7 @@ export function SettingsView({
       {/* TAB 3: Document Storage (plain-language Google Drive connection) */}
       {currentTab === 'integrations' ? (
         <div className="stack-md">
-          <Card className="integration-card">
-            <div className="flex-between flex-wrap settings-card-split">
-              <div className="flex-row settings-row-main">
-                <FolderLock size={19} className="text-positive" style={{ flexShrink: 0 }} />
-                <div className="settings-row-body">
-                  <h2 className="card-title">Google Drive</h2>
-                  <p className="card-subtitle">
-                    Folder name: {workspace.household.drive.rootFolderName}
-                  </p>
-                </div>
-              </div>
-              <Badge tone={workspace.household.drive.connected ? 'active' : 'neutral'}>
-                {workspace.household.drive.connected ? 'Connected' : 'Coming soon'}
-              </Badge>
-            </div>
-            <ul className="integration-list">
-              <li>
-                Policy documents, loan statements, and claim cards stay in your own
-                private Google Drive folder.
-              </li>
-              <li>
-                Homefolio only accesses the dedicated folder created for your household —
-                never the rest of your Drive.
-              </li>
-              <li>
-                No public links are ever created; access stays limited to invited family
-                members.
-              </li>
-            </ul>
-          </Card>
+          <DriveConnectCard variant="settings" />
 
           <Card className="integration-card">
             <div className="flex-between flex-wrap settings-card-split">

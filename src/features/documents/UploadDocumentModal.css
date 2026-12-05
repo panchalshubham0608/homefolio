@@ -1,7 +1,122 @@
+@keyframes uploadSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.upload-spin {
+  animation: uploadSpin 0.85s linear infinite;
+  flex-shrink: 0;
+}
+
+.upload-drive-dest {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+.upload-drive-dest.is-live {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.055) 0%, var(--bg-surface) 75%);
+  border-color: var(--brand-border);
+}
+
+.upload-drive-dest-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.upload-drive-mark-box {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.upload-drive-dest-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.upload-drive-dest-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+}
+
+.upload-drive-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.upload-drive-dot.is-live {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.upload-drive-dest-path {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.upload-drive-dest-path svg {
+  color: var(--brand);
+  flex-shrink: 0;
+}
+
+.upload-drive-dest-foot {
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.upload-drive-dest-foot svg {
+  display: inline;
+  vertical-align: -1px;
+  margin-right: 3px;
+}
+
+.upload-drive-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+
 .upload-dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius-md);
-  background: #faf9f5;
+  background: var(--bg-canvas);
   padding: 22px 16px;
   text-align: center;
   cursor: pointer;

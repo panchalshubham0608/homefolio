@@ -5,11 +5,13 @@ import {
   ArrowLeft,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronRight,
+  Circle,
   Copy,
   Edit3,
+  FileText,
   Flag,
-  FolderLock,
   Landmark,
   Percent,
   Plus,
@@ -18,6 +20,7 @@ import {
   Target,
   Trash2,
   TrendingDown,
+  Upload,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import {
@@ -26,7 +29,12 @@ import {
   RATE_TYPE_LABELS,
   REPAYMENT_DEBIT_MODE_LABELS,
 } from '../../data/labels';
-import type { AppRoute, Loan, LoanEventType } from '../../types/finance';
+import type {
+  AppRoute,
+  HouseholdDocument,
+  Loan,
+  LoanEventType,
+} from '../../types/finance';
 import {
   formatDate,
   formatINR,
@@ -55,7 +63,18 @@ import {
   resolveLoanOwners,
   resolveRepaymentAccountHolders,
 } from './loanVisuals';
+import {
+  buildLoanDriveFolderPath,
+  resolveLoanDocumentChecklist,
+  type LoanMustHaveDocSpec,
+} from './loanDocuments';
 import { estimateCurrentLoanBalance } from '../../utils/loanEstimate';
+import { DocumentPreviewModal } from '../documents/DocumentPreviewModal';
+import { DriveConnectCard } from '../documents/DriveConnectCard';
+import {
+  UploadDocumentModal,
+  type UploadDocumentPreset,
+} from '../documents/UploadDocumentModal';
 import { LoanEventModal } from './LoanEventModal';
 import { LoanFormDrawer } from './LoanFormDrawer';
 import { RepaymentAccountModal } from './RepaymentAccountModal';
@@ -77,6 +96,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
   const {
     workspace,
     canWrite,
+    clearDriveError,
     updateLoan,
     toggleArchiveLoan,
     deleteLoan,
@@ -84,6 +104,8 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
 
   const [editOpen, setEditOpen] = useState(false);
   const [repaymentModalOpen, setRepaymentModalOpen] = useState(false);
+  const [uploadPreset, setUploadPreset] = useState<UploadDocumentPreset | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<HouseholdDocument | null>(null);
   const [copiedIfsc, setCopiedIfsc] = useState(false);
   const [eventModalType, setEventModalType] = useState<LoanEventType | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -148,6 +170,34 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
       ),
     [workspace.documents, loan.id]
   );
+
+  const loanDriveFolderPath = useMemo(
+    () => buildLoanDriveFolderPath(workspace.household.drive.rootFolderName, loan),
+    [workspace.household.drive.rootFolderName, loan]
+  );
+
+  const docChecklist = useMemo(
+    () => resolveLoanDocumentChecklist(loan.type, linkedDocs),
+    [loan.type, linkedDocs]
+  );
+
+  const checklistPct =
+    docChecklist.totalCount > 0
+      ? Math.round((docChecklist.completedCount / docChecklist.totalCount) * 100)
+      : 0;
+
+  const openLoanDocUpload = (spec?: LoanMustHaveDocSpec) => {
+    clearDriveError();
+    setUploadPreset({
+      loanId: loan.id,
+      loanName: loan.name,
+      driveFolder: loanDriveFolderPath,
+      issuer: loan.lender,
+      category: spec?.category ?? 'loan_statement',
+      title: spec ? `${loan.name} — ${spec.label}` : '',
+      checklistKey: spec?.key,
+    });
+  };
 
   const estimate = useMemo(
     () => estimateCurrentLoanBalance(loan, events),
@@ -783,48 +833,132 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
 
           <Card>
             <CardHeader
-              title="Linked Google Drive documents"
-              subtitle="Sanction letters, statements & schedules"
+              title="Loan documents"
+              subtitle={`${docChecklist.completedCount} of ${docChecklist.totalCount} essential ${LOAN_TYPE_LABELS[loan.type].toLowerCase()} docs`}
               action={
-                <Button
-                  variant="soft"
-                  size="sm"
-                  onClick={() => onNavigate({ page: 'documents' })}
-                >
-                  Open Vault
-                </Button>
+                canWrite ? (
+                  <Button
+                    variant="soft"
+                    size="sm"
+                    onClick={() => openLoanDocUpload()}
+                  >
+                    <Upload size={13} /> Upload
+                  </Button>
+                ) : undefined
               }
             />
-            <div className="card-pad stack-sm">
-              {linkedDocs.length === 0 ? (
-                <p className="text-muted" style={{ fontSize: '0.84rem' }}>
-                  No documents linked yet. Upload and link from the Documents vault.
-                </p>
-              ) : (
-                linkedDocs.map((doc) => (
-                  <button
-                    key={doc.id}
-                    type="button"
-                    className="linked-record-box"
-                    onClick={() => onNavigate({ page: 'documents' })}
-                  >
-                    <div className="flex-row" style={{ minWidth: 0 }}>
-                      <span className="linked-record-icon" aria-hidden="true">
-                        <FolderLock size={16} />
-                      </span>
-                      <div style={{ minWidth: 0 }}>
-                        <div className="truncate" style={{ fontWeight: 600, fontSize: '0.85rem' }}>
-                          {doc.title}
+            <div className="card-pad stack-md">
+              {/* Dedicated Google Drive Folder Strip */}
+              <DriveConnectCard variant="loan" loan={loan} />
+
+              {/* Must-Have Documents Checklist */}
+              <div className="loan-checklist-section">
+                <div className="loan-checklist-head">
+                  <span className="loan-checklist-label">
+                    Must-have for {LOAN_TYPE_LABELS[loan.type]}
+                  </span>
+                  <span className="loan-checklist-count tabular-nums">
+                    {docChecklist.completedCount}/{docChecklist.totalCount}
+                  </span>
+                </div>
+                <div className="loan-checklist-track" aria-hidden="true">
+                  <div
+                    className="loan-checklist-fill"
+                    style={{ width: `${checklistPct}%` }}
+                  />
+                </div>
+
+                <div className="loan-doc-checklist">
+                  {docChecklist.items.map(({ spec, matchedDoc }) =>
+                    matchedDoc ? (
+                      <button
+                        key={spec.key}
+                        type="button"
+                        className="loan-doc-row is-done"
+                        onClick={() => setPreviewDoc(matchedDoc)}
+                      >
+                        <span className="loan-doc-status is-done" aria-hidden="true">
+                          <CheckCircle2 size={16} />
+                        </span>
+                        <div className="loan-doc-copy">
+                          <div className="loan-doc-title-row">
+                            <span className="loan-doc-name">{spec.label}</span>
+                            {matchedDoc.syncStatus === 'drive_synced' ? (
+                              <span className="loan-doc-drive-tag">Drive</span>
+                            ) : null}
+                          </div>
+                          <span className="loan-doc-sub truncate">
+                            {matchedDoc.fileName} · {formatDate(matchedDoc.uploadedAt)}
+                          </span>
                         </div>
-                        <div className="text-muted truncate" style={{ fontSize: '0.74rem' }}>
-                          {doc.driveFolder}/{doc.fileName}
+                        <ChevronRight
+                          size={14}
+                          className="text-muted"
+                          style={{ flexShrink: 0 }}
+                        />
+                      </button>
+                    ) : (
+                      <div key={spec.key} className="loan-doc-row is-missing">
+                        <span className="loan-doc-status" aria-hidden="true">
+                          <Circle size={15} />
+                        </span>
+                        <div className="loan-doc-copy">
+                          <span className="loan-doc-name">{spec.label}</span>
+                          <span className="loan-doc-sub">{spec.hint}</span>
                         </div>
+                        {canWrite ? (
+                          <button
+                            type="button"
+                            className="loan-doc-upload-pill"
+                            onClick={() => openLoanDocUpload(spec)}
+                          >
+                            <Plus size={12} /> Add
+                          </button>
+                        ) : null}
                       </div>
-                    </div>
-                    <ChevronRight size={15} className="text-muted" style={{ flexShrink: 0 }} />
-                  </button>
-                ))
-              )}
+                    )
+                  )}
+                </div>
+              </div>
+
+              {/* Additional Attached Documents for this Loan */}
+              {docChecklist.additionalDocs.length > 0 ? (
+                <div className="loan-extra-docs">
+                  <div className="loan-checklist-label">
+                    Other attached documents ({docChecklist.additionalDocs.length})
+                  </div>
+                  <div className="loan-doc-checklist">
+                    {docChecklist.additionalDocs.map((doc) => (
+                      <button
+                        key={doc.id}
+                        type="button"
+                        className="loan-doc-row is-done"
+                        onClick={() => setPreviewDoc(doc)}
+                      >
+                        <span className="loan-doc-status is-extra" aria-hidden="true">
+                          <FileText size={15} />
+                        </span>
+                        <div className="loan-doc-copy">
+                          <div className="loan-doc-title-row">
+                            <span className="loan-doc-name truncate">{doc.title}</span>
+                            {doc.syncStatus === 'drive_synced' ? (
+                              <span className="loan-doc-drive-tag">Drive</span>
+                            ) : null}
+                          </div>
+                          <span className="loan-doc-sub truncate">
+                            {doc.fileName} · {formatDate(doc.uploadedAt)}
+                          </span>
+                        </div>
+                        <ChevronRight
+                          size={14}
+                          className="text-muted"
+                          style={{ flexShrink: 0 }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
           </Card>
 
@@ -880,6 +1014,22 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
           open={repaymentModalOpen}
           onClose={() => setRepaymentModalOpen(false)}
           loan={loan}
+        />
+      ) : null}
+
+      {uploadPreset ? (
+        <UploadDocumentModal
+          open={Boolean(uploadPreset)}
+          onClose={() => setUploadPreset(null)}
+          preset={uploadPreset}
+        />
+      ) : null}
+
+      {previewDoc ? (
+        <DocumentPreviewModal
+          document={previewDoc}
+          onClose={() => setPreviewDoc(null)}
+          onNavigate={onNavigate}
         />
       ) : null}
 

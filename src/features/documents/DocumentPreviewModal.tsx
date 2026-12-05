@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent } from 'react';
 import {
   Download,
+  ExternalLink,
   FileText,
   HardDrive,
   RefreshCw,
@@ -8,12 +9,14 @@ import {
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { DOCUMENT_CATEGORY_LABELS } from '../../data/labels';
+import { isSafeDriveUrl } from '../../services/googleDriveService';
 import type { AppRoute, HouseholdDocument } from '../../types/finance';
 import { formatDate, formatFileSize } from '../../utils/format';
-import { generateSecureId, validateUploadFile } from '../../utils/validation';
+import { validateUploadFile } from '../../utils/validation';
 import { Badge, OwnerChip } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { GoogleDriveMark } from '../../components/ui/GoogleDriveMark';
 import { Modal } from '../../components/ui/Modal';
 import './DocumentPreviewModal.css';
 
@@ -28,19 +31,31 @@ export function DocumentPreviewModal({
   onClose,
   onNavigate,
 }: DocumentPreviewModalProps) {
-  const { workspace, canWrite, getOwnerLabel, replaceDocumentFile, deleteDocument } =
-    useHousehold();
+  const {
+    workspace,
+    canWrite,
+    driveBusy,
+    driveStatusMessage,
+    driveError,
+    getOwnerLabel,
+    replaceDocumentFileWithDrive,
+    deleteDocument,
+    loadDriveDocumentPreview,
+  } = useHousehold();
   const [replaceError, setReplaceError] = useState('');
   const [downloadNote, setDownloadNote] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   if (!doc) return null;
 
-  const owner = getOwnerLabel(doc.ownerLabelId);
-  const isImage = doc.mimeType.startsWith('image/');
-  const isPdf = doc.mimeType === 'application/pdf';
+  const liveDoc = workspace.documents.find((d) => d.id === doc.id) ?? doc;
+  const owner = getOwnerLabel(liveDoc.ownerLabelId);
+  const isImage = liveDoc.mimeType.startsWith('image/');
+  const isPdf = liveDoc.mimeType === 'application/pdf';
+  const isDriveSynced = liveDoc.syncStatus === 'drive_synced';
+  const hasSafeDriveLink = isSafeDriveUrl(liveDoc.driveWebViewLink);
 
-  const handleReplace = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleReplace = async (e: ChangeEvent<HTMLInputElement>) => {
     setReplaceError('');
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -50,21 +65,19 @@ export function DocumentPreviewModal({
       setReplaceError(validation.error);
       return;
     }
-    const url = URL.createObjectURL(file);
-    replaceDocumentFile(doc.id, {
-      fileName: validation.safeName,
-      driveFileId: generateSecureId('drv'),
-      mimeType: file.type,
-      fileSizeBytes: file.size,
-      localPreviewUrl: url,
-    });
+    await replaceDocumentFileWithDrive(doc.id, file, validation.safeName);
   };
 
-  const handleDownload = () => {
-    if (doc.localPreviewUrl) {
+  const handleDownload = async () => {
+    setDownloadNote('');
+    let url = liveDoc.localPreviewUrl;
+    if (!url && isDriveSynced) {
+      url = (await loadDriveDocumentPreview(liveDoc.id)) ?? undefined;
+    }
+    if (url) {
       const a = window.document.createElement('a');
-      a.href = doc.localPreviewUrl;
-      a.setAttribute('download', doc.fileName);
+      a.href = url;
+      a.setAttribute('download', liveDoc.fileName);
       a.rel = 'noopener noreferrer';
       window.document.body.appendChild(a);
       a.click();
@@ -72,7 +85,9 @@ export function DocumentPreviewModal({
       return;
     }
     setDownloadNote(
-      'Illustrative sample document — live authenticated downloads will stream directly from your private Google Drive folder once connected.'
+      isDriveSynced
+        ? 'Connect Google Drive to download this private file.'
+        : 'Illustrative or local session document — upload a file with Google Drive sync enabled for multi-device downloads.'
     );
   };
 
@@ -104,11 +119,12 @@ export function DocumentPreviewModal({
               {canWrite ? (
                 <>
                   <label className="doc-replace-label">
-                    <RefreshCw size={13} /> Replace file
+                    <RefreshCw size={13} /> {driveBusy ? 'Uploading…' : 'Replace file'}
                     <input
                       type="file"
                       accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                      onChange={handleReplace}
+                      disabled={driveBusy}
+                      onChange={(e) => void handleReplace(e)}
                     />
                   </label>
                   <Button
@@ -122,11 +138,26 @@ export function DocumentPreviewModal({
               ) : null}
             </div>
             <div className="flex-row">
+              {hasSafeDriveLink ? (
+                <a
+                  href={liveDoc.driveWebViewLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <ExternalLink size={13} /> Open in Drive
+                </a>
+              ) : null}
               <Button variant="secondary" size="sm" onClick={onClose}>
                 Close
               </Button>
-              <Button variant="primary" size="sm" onClick={handleDownload}>
-                <Download size={14} /> Download
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={driveBusy}
+                onClick={() => void handleDownload()}
+              >
+                <Download size={14} /> {driveBusy ? 'Loading…' : 'Download'}
               </Button>
             </div>
           </div>
@@ -134,42 +165,74 @@ export function DocumentPreviewModal({
       >
         <div className="stack-md">
           <div className="doc-preview-frame">
-            {doc.localPreviewUrl && isImage ? (
+            {liveDoc.localPreviewUrl && isImage ? (
               <img
-                src={doc.localPreviewUrl}
-                alt={doc.title}
+                src={liveDoc.localPreviewUrl}
+                alt={liveDoc.title}
                 className="doc-preview-img"
               />
-            ) : doc.localPreviewUrl && isPdf ? (
+            ) : liveDoc.localPreviewUrl && isPdf ? (
               <iframe
-                src={doc.localPreviewUrl}
-                title={doc.title}
+                src={liveDoc.localPreviewUrl}
+                title={liveDoc.title}
                 className="doc-preview-pdf"
               />
+            ) : isDriveSynced ? (
+              <>
+                <GoogleDriveMark size={34} />
+                <strong style={{ fontSize: '0.94rem' }}>{liveDoc.fileName}</strong>
+                <p className="text-muted" style={{ fontSize: '0.8rem', maxWidth: 420 }}>
+                  Stored unencrypted in your private Google Drive folder (
+                  {formatFileSize(liveDoc.fileSizeBytes)}). Load it here or open directly
+                  in Google Drive.
+                </p>
+                <div className="flex-row flex-wrap" style={{ justifyContent: 'center' }}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={driveBusy}
+                    onClick={() => void loadDriveDocumentPreview(liveDoc.id)}
+                  >
+                    {driveBusy
+                      ? driveStatusMessage || 'Loading from Drive…'
+                      : 'Load preview from Drive'}
+                  </Button>
+                  {hasSafeDriveLink ? (
+                    <a
+                      href={liveDoc.driveWebViewLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-secondary btn-sm"
+                    >
+                      <ExternalLink size={13} /> Open in Google Drive
+                    </a>
+                  ) : null}
+                </div>
+              </>
             ) : (
               <>
                 <FileText size={38} className="text-muted" />
-                <strong style={{ fontSize: '0.94rem' }}>{doc.fileName}</strong>
+                <strong style={{ fontSize: '0.94rem' }}>{liveDoc.fileName}</strong>
                 <p className="text-muted" style={{ fontSize: '0.8rem', maxWidth: 420 }}>
-                  Sample Drive vault metadata entry ({formatFileSize(doc.fileSizeBytes)}).
-                  Upload a real PDF or image using “Upload” or “Replace file” to test
-                  the in-app viewer right away.
+                  Catalog metadata entry ({formatFileSize(liveDoc.fileSizeBytes)}).
+                  Upload a real PDF or image using “Upload” or “Replace file” to preview
+                  or sync to Google Drive.
                 </p>
                 <Badge tone="active">
-                  <HardDrive size={11} /> Private Drive Ref: {doc.driveFileId}
+                  <HardDrive size={11} /> Drive Ref: {liveDoc.driveFileId}
                 </Badge>
               </>
             )}
           </div>
 
-          {replaceError ? (
+          {replaceError || driveError ? (
             <span className="field-error" role="alert">
-              {replaceError}
+              {replaceError || driveError}
             </span>
           ) : null}
 
           {downloadNote ? (
-            <p className="text-secondary" style={{ fontSize: '0.8rem', background: '#faf9f5', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+            <p className="text-secondary" style={{ fontSize: '0.8rem', background: 'var(--bg-canvas)', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
               {downloadNote}
             </p>
           ) : null}

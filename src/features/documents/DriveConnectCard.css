@@ -1,0 +1,424 @@
+/* Unified Crisp Paper Bento styling for Google Drive connection surfaces */
+
+@keyframes driveSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.drive-spin {
+  animation: driveSpin 0.85s linear infinite;
+  flex-shrink: 0;
+}
+
+.drive-brand-tile {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.drive-brand-tile.is-lg {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.drive-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.drive-status-dot.is-active {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.drive-status-dot.is-goal {
+  background: var(--goal);
+}
+
+.drive-status-dot.is-warn {
+  background: #d97706;
+}
+
+.drive-status-dot.is-muted {
+  background: var(--ink-muted);
+}
+
+.drive-live-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+
+.drive-inline-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger-ink);
+  font-size: 0.77rem;
+  line-height: 1.4;
+}
+
+.drive-inline-error-close {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 2px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.drive-inline-error-close:hover {
+  opacity: 1;
+}
+
+/* Variant 1: Loan Detail compact card */
+.drive-loan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+.drive-loan-card.is-ready {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.055) 0%, var(--bg-surface) 72%);
+  border-color: var(--brand-border);
+}
+
+.drive-loan-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.drive-loan-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.drive-loan-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.drive-loan-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drive-loan-status-text {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+}
+
+.drive-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  font-size: 0.76rem;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.drive-crumb-muted {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.drive-crumb-sep {
+  color: var(--ink-muted);
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.drive-crumb-leaf {
+  color: var(--ink-primary);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.drive-loan-actions {
+  flex-shrink: 0;
+}
+
+.drive-loan-foot {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  line-height: 1.35;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Variant 2: Documents View Banner */
+.drive-vault-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.drive-vault-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.drive-vault-banner-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.drive-vault-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.drive-vault-title {
+  font-size: 0.94rem;
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.drive-vault-desc {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  line-height: 1.45;
+  margin: 0;
+}
+
+/* Variant 3: Settings Document Storage Card */
+.drive-settings-card {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.drive-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.drive-settings-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.drive-settings-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.drive-settings-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  color: var(--brand-ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.drive-folder-preview {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.drive-folder-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.drive-folder-preview-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+}
+
+.drive-text-action {
+  background: transparent;
+  border: 0;
+  color: var(--brand-ink);
+  font-size: 0.75rem;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.drive-text-action:hover {
+  background: var(--brand-soft);
+}
+
+.drive-folder-edit-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.drive-folder-edit-form .field-input {
+  flex: 1 1 200px;
+}
+
+.drive-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+
+.drive-tree-root {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.drive-tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-left: 14px;
+  border-left: 2px solid var(--border-subtle);
+  margin-left: 5px;
+}
+
+.drive-tree-branch {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.drive-tree-node {
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.drive-tree-hint {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.drive-pillars-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.drive-pillar {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+.drive-pillar-icon {
+  color: var(--brand);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.drive-pillar strong {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--ink-primary);
+  line-height: 1.3;
+  margin-bottom: 3px;
+}
+
+.drive-pillar p {
+  margin: 0;
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+@media (max-width: 720px) {
+  .drive-pillars-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .drive-loan-actions {
+    width: 100%;
+  }
+
+  .drive-loan-actions > * {
+    width: 100%;
+    justify-content: center;
+  }
+}
