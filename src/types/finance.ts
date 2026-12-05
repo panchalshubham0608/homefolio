@@ -78,6 +78,38 @@ export interface HouseholdSettings {
   emergencyReviewedBy: string;
 }
 
+export interface EncryptedEnvelope {
+  __e2ee: 1;
+  alg: 'AES-256-GCM';
+  iv: string; // Base64 96-bit random IV
+  ct: string; // Base64 ciphertext + 128-bit GCM auth tag
+}
+
+export interface WrappedKeySlot {
+  salt: string; // Base64 128-bit random salt
+  iv: string; // Base64 96-bit random IV
+  wrappedDek: string; // Base64 AES-256-GCM wrapped 256-bit DEK
+  kdf: 'PBKDF2-SHA256';
+  iterations: number;
+}
+
+export interface HouseholdVaultMeta {
+  version: 1;
+  alg: 'AES-256-GCM';
+  passphraseSlot: WrappedKeySlot;
+  recoverySlot: WrappedKeySlot;
+  enabledAt: string;
+  enabledBy: string;
+  rotatedAt?: string;
+}
+
+export type VaultStatus =
+  | 'not_applicable'
+  | 'loading'
+  | 'needs_setup'
+  | 'locked'
+  | 'unlocked';
+
 export interface Household {
   id: string;
   name: string;
@@ -87,6 +119,7 @@ export interface Household {
   isSampleData: boolean;
   drive: GoogleDriveConfig;
   settings: HouseholdSettings;
+  vault?: HouseholdVaultMeta;
 }
 
 export type LoanType =
@@ -100,13 +133,29 @@ export type LoanType =
 
 export type RateType = 'floating' | 'fixed' | 'hybrid';
 
+export type RepaymentDebitMode =
+  | 'nach_autodebit'
+  | 'ecs'
+  | 'standing_instruction'
+  | 'manual';
+
+export interface LoanRepaymentAccount {
+  bankName: string;
+  accountNumber: string; // Full bank account number (masked in UI; encrypted via E2EE)
+  ifsc?: string; // Optional 11-char Indian IFSC code
+  accountType?: string; // e.g. 'Savings', 'Joint Savings', 'Salary', 'Current'
+  holderMemberUids: string[]; // One or more HouseholdMember.uid values
+  debitMode: RepaymentDebitMode;
+}
+
 export interface Loan extends AuditMeta {
   id: string;
   name: string;
   lender: string;
   type: LoanType;
-  accountRef: string; // Store partial/reference only; never passwords or credentials
-  ownerLabelId: string;
+  accountRef: string; // Full loan account number (masked by default in UI); never passwords or credentials
+  ownerLabelId: string; // Legacy compatibility field
+  ownerMemberUids?: string[]; // One or more HouseholdMember.uid values with ownership of this loan
   assetAssociation?: string;
   principalOriginal: number;
   outstandingPrincipal: number;
@@ -118,7 +167,8 @@ export interface Loan extends AuditMeta {
   contractualEndDate: string; // YYYY-MM-DD
   remainingTenureMonths: number;
   targetClosureDate?: string; // Household goal; visually distinct from contractual end
-  repaymentAccountNickname?: string;
+  repaymentAccountNickname?: string; // Auto-synced summary string for Emergency Guide & legacy views
+  repaymentAccount?: LoanRepaymentAccount;
   linkedPolicyIds: string[];
   lastBalanceUpdateDate: string;
   lastBalanceSource: string;

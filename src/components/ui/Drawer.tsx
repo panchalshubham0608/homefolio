@@ -8,6 +8,10 @@ interface DrawerProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  size?: 'default' | 'wide';
+  headerTone?: 'default' | 'hero';
+  headerExtra?: ReactNode;
+  bodyFlush?: boolean;
   footer?: ReactNode;
   children: ReactNode;
 }
@@ -17,6 +21,10 @@ export function Drawer({
   onClose,
   title,
   subtitle,
+  size = 'default',
+  headerTone = 'default',
+  headerExtra,
+  bodyFlush = false,
   footer,
   children,
 }: DrawerProps) {
@@ -40,7 +48,9 @@ export function Drawer({
     <>
       <div className="drawer-backdrop" onClick={onClose} aria-hidden="true" />
       <div
-        className="drawer-panel"
+        className={`drawer-panel ${size === 'wide' ? 'drawer-panel-wide' : ''} ${
+          headerTone === 'hero' ? 'drawer-hero-chrome' : ''
+        }`.trim()}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -60,7 +70,10 @@ export function Drawer({
             <X size={18} />
           </Button>
         </div>
-        <div className="drawer-body">{children}</div>
+        {headerExtra ? <div className="drawer-header-extra">{headerExtra}</div> : null}
+        <div className={`drawer-body ${bodyFlush ? 'drawer-body-flush' : ''}`.trim()}>
+          {children}
+        </div>
         {footer ? <div className="drawer-footer">{footer}</div> : null}
       </div>
     </>

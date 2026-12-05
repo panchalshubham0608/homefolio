@@ -38,6 +38,7 @@ import {
   isExpiringWithinMonths,
   isStaleDate,
 } from '../../utils/format';
+import { estimateCurrentLoanBalance } from '../../utils/loanEstimate';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardHeader } from '../../components/ui/Card';
@@ -72,7 +73,14 @@ export function DashboardView({
   // Aggregates computed strictly per PRD business rules
   const summary = useMemo(() => {
     const activeLoans = workspace.loans.filter((l) => l.status === 'active');
-    const totalOutstanding = activeLoans.reduce((sum, l) => sum + l.outstandingPrincipal, 0);
+    const loanEstimates = activeLoans.map((l) =>
+      estimateCurrentLoanBalance(l, workspace.loanEvents)
+    );
+    const totalOutstanding = loanEstimates.reduce(
+      (sum, est) => sum + est.estimatedPrincipal,
+      0
+    );
+    const anyLoanEstimated = loanEstimates.some((est) => est.isEstimated);
     const totalOriginal = activeLoans.reduce((sum, l) => sum + l.principalOriginal, 0);
     const totalEmi = activeLoans.reduce((sum, l) => sum + l.emi, 0);
     const paidPercent =
@@ -135,6 +143,7 @@ export function DashboardView({
     return {
       activeLoans,
       totalOutstanding,
+      anyLoanEstimated,
       totalEmi,
       paidPercent,
       latestLoanDate,
@@ -291,7 +300,10 @@ export function DashboardView({
           onClick={() => onNavigate({ page: 'loans' })}
         >
           <div className="kpi-top">
-            <span className="kpi-label">What we owe · Loans</span>
+            <span className="kpi-label flex-row" style={{ gap: 6 }}>
+              <span>What we owe · Loans</span>
+              {summary.anyLoanEstimated ? <Badge tone="active">Est.</Badge> : null}
+            </span>
             <span className="kpi-icon">
               <Landmark size={16} />
             </span>
@@ -312,7 +324,7 @@ export function DashboardView({
           <div className="kpi-footer">
             <span>
               {summary.latestLoanDate
-                ? `Updated ${formatDate(summary.latestLoanDate)}`
+                ? `${summary.anyLoanEstimated ? 'Verified' : 'Updated'} ${formatDate(summary.latestLoanDate)}`
                 : 'No loans yet'}
             </span>
             {summary.staleLoans.length > 0 ? (

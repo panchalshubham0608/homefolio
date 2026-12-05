@@ -44,7 +44,11 @@ export function CardHeader({
         <h2 className="card-title">{title}</h2>
         {subtitle ? <p className="card-subtitle">{subtitle}</p> : null}
       </div>
-      {action ? <div className="flex-row" style={{ flexShrink: 0 }}>{action}</div> : null}
+      {action ? (
+        <div className="flex-row card-header-action" style={{ flexShrink: 0 }}>
+          {action}
+        </div>
+      ) : null}
     </div>
   );
 }

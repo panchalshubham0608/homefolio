@@ -26,12 +26,15 @@ import {
   clearFinancialCollectionsInFirestore,
   createHouseholdForUser,
   createInviteInFirestore,
+  decryptHouseholdSettings,
   deleteContactDoc,
   deleteDocumentMeta,
   deleteInvestmentDocs,
   deleteLoanDocs,
   deletePolicyDoc,
   deleteReminderDoc,
+  encryptAllExistingRecordsInFirestore,
+  fetchUserHouseholds,
   fetchUserProfile,
   joinHouseholdWithInviteCode,
   removeMemberFromFirestore,
@@ -45,14 +48,24 @@ import {
   saveLoanEventDoc,
   savePolicyDoc,
   saveReminderDoc,
-  subscribeHouseholdWorkspace,
+  setActiveHouseholdForUser,
+  subscribeHouseholdFinancialCollections,
+  subscribeHouseholdHeader,
   updateMemberDriveAccessInFirestore,
   updateMemberRoleInFirestore,
+  type HouseholdSummary,
 } from '../services/firestoreService';
+import {
+  createHouseholdVault,
+  rotateVaultPassphrase,
+  unlockVaultWithPassphrase,
+  unlockVaultWithRecoveryKey,
+} from '../services/vaultCrypto';
 import type {
   AuthMode,
   DocumentLink,
   EmergencyContact,
+  EncryptedEnvelope,
   HouseholdDocument,
   HouseholdInvite,
   HouseholdMember,
@@ -66,6 +79,7 @@ import type {
   MemberRole,
   OwnerLabel,
   Reminder,
+  VaultStatus,
 } from '../types/finance';
 import { todayISO } from '../utils/format';
 import { generateInviteCode, generateSecureId } from '../utils/validation';
@@ -135,7 +149,28 @@ interface HouseholdContextValue {
   syncError: string;
   clearSyncError: () => void;
   authUser: AuthUserSummary | null;
+  userHouseholds: HouseholdSummary[];
   isLiveFirestore: boolean;
+  // Zero-knowledge E2EE vault state & actions
+  vaultStatus: VaultStatus;
+  vaultBusy: boolean;
+  vaultError: string;
+  clearVaultError: () => void;
+  pendingRecoveryKey: string | null;
+  unencryptedRecordCount: number;
+  setupHouseholdVault: (passphrase: string) => Promise<boolean>;
+  acknowledgeRecoveryKey: () => void;
+  unlockVault: (passphrase: string) => Promise<boolean>;
+  unlockWithRecoveryKey: (
+    recoveryKey: string,
+    newPassphrase?: string
+  ) => Promise<boolean>;
+  changeVaultPassphrase: (
+    currentPassphrase: string,
+    newPassphrase: string
+  ) => Promise<boolean>;
+  lockVault: () => void;
+  encryptLegacyRecords: () => Promise<number>;
   workspace: HouseholdWorkspaceState;
   currentMember: HouseholdMember;
   canWrite: boolean;
@@ -144,6 +179,7 @@ interface HouseholdContextValue {
   signInWithGoogle: () => Promise<void>;
   finishFirstTimeProfile: (displayName: string) => Promise<boolean>;
   acceptInviteCode: (inviteCode: string, displayName: string) => Promise<boolean>;
+  switchHousehold: (householdId: string) => Promise<void>;
   startOnboarding: () => void;
   switchActiveMember: (uid: string) => void;
   resetSampleData: () => void;
@@ -303,6 +339,15 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   const [syncError, setSyncError] = useState('');
   const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
   const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(null);
+  const [userHouseholds, setUserHouseholds] = useState<HouseholdSummary[]>([]);
+
+  // Zero-knowledge E2EE in-memory vault state (never persisted to browser storage)
+  const [vaultKey, setVaultKey] = useState<CryptoKey | null>(null);
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultError, setVaultError] = useState('');
+  const [pendingRecoveryKey, setPendingRecoveryKey] = useState<string | null>(null);
+  const [headerLoadedHouseholdId, setHeaderLoadedHouseholdId] = useState<string | null>(null);
+  const [unencryptedRecordCount, setUnencryptedRecordCount] = useState(0);
 
   const [workspace, setWorkspace] = useState<HouseholdWorkspaceState>(() =>
     createSampleWorkspace()
@@ -311,6 +356,13 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
 
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
+  const userHouseholdsRef = useRef(userHouseholds);
+  userHouseholdsRef.current = userHouseholds;
+  const vaultKeyRef = useRef<CryptoKey | null>(null);
+  const rawSettingsRef = useRef<
+    (HouseholdSettings & { emergencyWhatToDoFirstEncrypted?: EncryptedEnvelope }) | null
+  >(null);
+  const plaintextCountsRef = useRef<Record<string, number>>({});
   const activeBlobUrlsRef = useRef<Set<string>>(new Set());
   const localDocPreviewMapRef = useRef<Map<string, string>>(new Map());
   const firebaseUserRef = useRef<User | null>(null);
@@ -319,6 +371,38 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
 
   const clearAuthError = useCallback(() => setAuthError(''), []);
   const clearSyncError = useCallback(() => setSyncError(''), []);
+  const clearVaultError = useCallback(() => setVaultError(''), []);
+
+  const setActiveVaultKey = useCallback((key: CryptoKey | null) => {
+    vaultKeyRef.current = key;
+    setVaultKey(key);
+  }, []);
+
+  const clearVaultMemory = useCallback(() => {
+    vaultKeyRef.current = null;
+    setVaultKey(null);
+    setPendingRecoveryKey(null);
+    setVaultError('');
+    plaintextCountsRef.current = {};
+    setUnencryptedRecordCount(0);
+    rawSettingsRef.current = null;
+  }, []);
+
+  const vaultStatus: VaultStatus = useMemo(() => {
+    if (!isLiveFirestore || !activeHouseholdId) return 'not_applicable';
+    if (headerLoadedHouseholdId !== activeHouseholdId) return 'loading';
+    if (pendingRecoveryKey) return 'needs_setup';
+    if (!workspace.household.vault) return 'needs_setup';
+    if (!vaultKey) return 'locked';
+    return 'unlocked';
+  }, [
+    isLiveFirestore,
+    activeHouseholdId,
+    headerLoadedHouseholdId,
+    pendingRecoveryKey,
+    workspace.household.vault,
+    vaultKey,
+  ]);
 
   const revokeAllBlobUrls = useCallback(() => {
     for (const url of activeBlobUrlsRef.current) {
@@ -354,8 +438,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
 
       if (!fbUser) {
         if (!cancelled) {
+          clearVaultMemory();
+          setHeaderLoadedHouseholdId(null);
           setAuthUser(null);
           setActiveHouseholdId(null);
+          setUserHouseholds([]);
           setActiveMemberUid('');
           setAuthMode('signed_out');
           setAuthChecking(false);
@@ -373,19 +460,33 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           const profile = await fetchUserProfile(summary.uid);
           if (cancelled) return;
 
-          if (profile?.activeHouseholdId) {
-            const exists = await checkHouseholdExists(profile.activeHouseholdId);
+          const allIds = [
+            ...(profile?.activeHouseholdId ? [profile.activeHouseholdId] : []),
+            ...(profile?.householdIds ?? []),
+          ];
+          const summaries = await fetchUserHouseholds(summary.uid, allIds);
+          if (cancelled) return;
+          setUserHouseholds(summaries);
+
+          const preferredId =
+            profile?.activeHouseholdId &&
+            summaries.some((h) => h.id === profile.activeHouseholdId)
+              ? profile.activeHouseholdId
+              : summaries[0]?.id ?? null;
+
+          if (preferredId) {
+            const exists = await checkHouseholdExists(preferredId);
             if (cancelled) return;
             if (exists) {
               setWorkspace((prev) =>
-                prev.household.id === profile.activeHouseholdId
+                prev.household.id === preferredId
                   ? prev
-                  : createEmptyWorkspaceSkeleton(profile.activeHouseholdId!, {
+                  : createEmptyWorkspaceSkeleton(preferredId, {
                       ...summary,
-                      displayName: profile.displayName || summary.displayName,
+                      displayName: profile?.displayName || summary.displayName,
                     })
               );
-              setActiveHouseholdId(profile.activeHouseholdId);
+              setActiveHouseholdId(preferredId);
               setAuthMode('authenticated');
               setAuthChecking(false);
               if (!window.location.hash || window.location.hash === '#/') {
@@ -404,10 +505,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           setAuthError(
             toUserFacingFirebaseError(
               err,
-              'Signed in, but could not check your Firestore profile. Ensure Cloud Firestore is enabled and firestore.rules are deployed.'
+              'Signed in, but could not load your profile. Please try again.'
             )
           );
           setActiveHouseholdId(null);
+          setUserHouseholds([]);
           setAuthMode('onboarding');
           setAuthChecking(false);
         }
@@ -418,19 +520,34 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       unsubscribe();
     };
-  }, []);
+  }, [clearVaultMemory]);
 
-  // Live Firestore subscriptions for the active household
+  // 1. Live Firestore subscription for household header, vault metadata, members & invites
   useEffect(() => {
     if (!activeHouseholdId || !authUser) return;
 
-    const unsubscribe = subscribeHouseholdWorkspace(activeHouseholdId, {
-      onHouseholdDoc: (household, ownerLabels) => {
-        setWorkspace((prev) => ({
-          ...prev,
-          household,
-          ownerLabels: ownerLabels.length > 0 ? ownerLabels : prev.ownerLabels,
-        }));
+    const unsubscribe = subscribeHouseholdHeader(activeHouseholdId, {
+      onHouseholdDoc: (household, ownerLabels, rawSettings) => {
+        rawSettingsRef.current = rawSettings;
+        setHeaderLoadedHouseholdId(activeHouseholdId);
+
+        const applyHeader = (resolvedSettings: HouseholdSettings) => {
+          setWorkspace((prev) => ({
+            ...prev,
+            household: { ...household, settings: resolvedSettings },
+            ownerLabels: ownerLabels.length > 0 ? ownerLabels : prev.ownerLabels,
+          }));
+        };
+
+        if (vaultKeyRef.current && rawSettings.emergencyWhatToDoFirstEncrypted) {
+          void decryptHouseholdSettings(
+            activeHouseholdId,
+            rawSettings,
+            vaultKeyRef.current
+          ).then(applyHeader);
+        } else {
+          applyHeader(household.settings);
+        }
       },
       onMembers: (members) => {
         if (members.length === 0) return;
@@ -439,35 +556,9 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       onInvites: (invites) => {
         setWorkspace((prev) => ({ ...prev, invites }));
       },
-      onLoans: (loans) => {
-        setWorkspace((prev) => ({ ...prev, loans }));
-      },
-      onLoanEvents: (loanEvents) => {
-        setWorkspace((prev) => ({ ...prev, loanEvents }));
-      },
-      onPolicies: (policies) => {
-        setWorkspace((prev) => ({ ...prev, policies }));
-      },
-      onInvestments: (investments) => {
-        setWorkspace((prev) => ({ ...prev, investments }));
-      },
-      onSnapshots: (investmentSnapshots) => {
-        setWorkspace((prev) => ({ ...prev, investmentSnapshots }));
-      },
-      onDocuments: (documents) => {
-        const merged = documents.map((d) => {
-          const localUrl = localDocPreviewMapRef.current.get(d.id);
-          return localUrl ? { ...d, localPreviewUrl: localUrl } : d;
-        });
-        setWorkspace((prev) => ({ ...prev, documents: merged }));
-      },
-      onReminders: (reminders) => {
-        setWorkspace((prev) => ({ ...prev, reminders }));
-      },
-      onContacts: (contacts) => {
-        setWorkspace((prev) => ({ ...prev, contacts }));
-      },
       onMissingHousehold: () => {
+        clearVaultMemory();
+        setHeaderLoadedHouseholdId(null);
         setActiveHouseholdId(null);
         setAuthMode('onboarding');
       },
@@ -484,7 +575,91 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     return () => {
       unsubscribe();
     };
-  }, [activeHouseholdId, authUser]);
+  }, [activeHouseholdId, authUser, clearVaultMemory]);
+
+  // 2. Live Firestore subscription for all 8 encrypted financial collections (ONLY when unlocked)
+  useEffect(() => {
+    if (!activeHouseholdId || !authUser || !vaultKey) return;
+
+    let cancelled = false;
+    plaintextCountsRef.current = {};
+
+    // Decrypt emergency note as soon as the key is unlocked in memory
+    if (rawSettingsRef.current) {
+      void decryptHouseholdSettings(
+        activeHouseholdId,
+        rawSettingsRef.current,
+        vaultKey
+      ).then((resolvedSettings) => {
+        if (cancelled) return;
+        setWorkspace((prev) => ({
+          ...prev,
+          household: { ...prev.household, settings: resolvedSettings },
+        }));
+      });
+    }
+
+    const unsubscribe = subscribeHouseholdFinancialCollections(
+      activeHouseholdId,
+      vaultKey,
+      {
+        onLoans: (loans) => {
+          setWorkspace((prev) => ({ ...prev, loans }));
+        },
+        onLoanEvents: (loanEvents) => {
+          setWorkspace((prev) => ({ ...prev, loanEvents }));
+        },
+        onPolicies: (policies) => {
+          setWorkspace((prev) => ({ ...prev, policies }));
+        },
+        onInvestments: (investments) => {
+          setWorkspace((prev) => ({ ...prev, investments }));
+        },
+        onSnapshots: (investmentSnapshots) => {
+          setWorkspace((prev) => ({ ...prev, investmentSnapshots }));
+        },
+        onDocuments: (documents) => {
+          const merged = documents.map((d) => {
+            const localUrl = localDocPreviewMapRef.current.get(d.id);
+            return localUrl ? { ...d, localPreviewUrl: localUrl } : d;
+          });
+          setWorkspace((prev) => ({ ...prev, documents: merged }));
+        },
+        onReminders: (reminders) => {
+          setWorkspace((prev) => ({ ...prev, reminders }));
+        },
+        onContacts: (contacts) => {
+          setWorkspace((prev) => ({ ...prev, contacts }));
+        },
+        onPlaintextStats: (colName, count) => {
+          plaintextCountsRef.current[colName] = count;
+          const total = Object.values(plaintextCountsRef.current).reduce(
+            (sum, val) => sum + val,
+            0
+          );
+          setUnencryptedRecordCount(total);
+        },
+        onDecryptError: () => {
+          setSyncError(
+            'One or more encrypted records could not be decrypted with this household vault key.'
+          );
+        },
+        onError: (err: unknown) => {
+          setSyncError(
+            toUserFacingFirebaseError(
+              err,
+              'Live Firestore sync paused due to a connection or permissions error.'
+            )
+          );
+        },
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [activeHouseholdId, authUser, vaultKey]);
 
   const currentMember = useMemo<HouseholdMember>(() => {
     const matched = workspace.members.find((m) => m.uid === activeMemberUid);
@@ -602,8 +777,14 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           householdName,
         });
 
+        clearVaultMemory();
+        setHeaderLoadedHouseholdId(null);
         setAuthUser({ ...authUser, displayName: cleanName });
         setWorkspace(initialState);
+        setUserHouseholds((prev) => [
+          ...prev.filter((h) => h.id !== householdId),
+          { id: householdId, name: householdName, role: 'owner' },
+        ]);
         setActiveMemberUid(authUser.uid);
         setActiveHouseholdId(householdId);
         setAuthMode('authenticated');
@@ -613,7 +794,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         setAuthError(
           toUserFacingFirebaseError(
             err,
-            'Could not create your profile in Firestore. Please check your connection and Firestore rules.'
+            'Could not create your profile. Please check your connection and try again.'
           )
         );
         return false;
@@ -621,7 +802,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         setAuthBusy(false);
       }
     },
-    [authUser]
+    [authUser, clearVaultMemory]
   );
 
   const acceptInviteCode = useCallback(
@@ -635,37 +816,52 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         if (fbUser && cleanName !== (fbUser.displayName ?? '')) {
           await updateProfile(fbUser, { displayName: cleanName });
         }
-        const { householdId } = await joinHouseholdWithInviteCode({
+        const existingIds = [
+          ...(activeHouseholdId ? [activeHouseholdId] : []),
+          ...userHouseholdsRef.current.map((h) => h.id),
+        ];
+        const joined = await joinHouseholdWithInviteCode({
           uid: authUser.uid,
           email: authUser.email,
           displayName: cleanName,
           inviteCode,
+          existingHouseholdIds: existingIds,
         });
+        clearVaultMemory();
+        setHeaderLoadedHouseholdId(null);
         setAuthUser({ ...authUser, displayName: cleanName });
+        setUserHouseholds((prev) => [
+          ...prev.filter((h) => h.id !== joined.id),
+          joined,
+        ]);
         setWorkspace(
-          createEmptyWorkspaceSkeleton(householdId, { ...authUser, displayName: cleanName })
+          createEmptyWorkspaceSkeleton(joined.id, { ...authUser, displayName: cleanName })
         );
         setActiveMemberUid(authUser.uid);
-        setActiveHouseholdId(householdId);
+        setActiveHouseholdId(joined.id);
         setAuthMode('authenticated');
         setSyncError('');
         return true;
       } catch (err: unknown) {
         if (err instanceof Error) {
           if (err.message === 'INVITE_NOT_FOUND') {
-            setAuthError('Invitation code not found. Double-check the code with your household owner.');
+            setAuthError('Invite code not found. Double-check the code with your household owner.');
             return false;
           }
           if (err.message === 'INVITE_USED') {
-            setAuthError('This invitation has already been used or revoked.');
+            setAuthError('This invite has already been used or revoked.');
             return false;
           }
           if (err.message === 'INVITE_EMAIL_MISMATCH') {
-            setAuthError('This invitation was sent to a different Google email address.');
+            setAuthError('This invite was sent to a different Google email address.');
             return false;
           }
           if (err.message === 'INVITE_EXPIRED') {
-            setAuthError('This invitation code has expired. Ask the household owner for a new invite.');
+            setAuthError('This invite code has expired. Ask the household owner for a new invite.');
+            return false;
+          }
+          if (err.message === 'ALREADY_MEMBER') {
+            setAuthError('You are already a member of this household.');
             return false;
           }
         }
@@ -680,7 +876,25 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         setAuthBusy(false);
       }
     },
-    [authUser]
+    [authUser, activeHouseholdId, clearVaultMemory]
+  );
+
+  const switchHousehold = useCallback(
+    async (householdId: string): Promise<void> => {
+      if (!authUser || householdId === activeHouseholdId) return;
+      revokeAllBlobUrls();
+      clearVaultMemory();
+      setHeaderLoadedHouseholdId(null);
+      setSyncError('');
+      setWorkspace(createEmptyWorkspaceSkeleton(householdId, authUser));
+      setActiveMemberUid(authUser.uid);
+      setActiveHouseholdId(householdId);
+      runPersist(
+        setActiveHouseholdForUser(authUser.uid, householdId),
+        'Switched household locally, but could not save your default selection.'
+      );
+    },
+    [authUser, activeHouseholdId, revokeAllBlobUrls, clearVaultMemory, runPersist]
   );
 
   const startOnboarding = useCallback(() => {
@@ -706,6 +920,8 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(() => {
     revokeAllBlobUrls();
+    clearVaultMemory();
+    setHeaderLoadedHouseholdId(null);
     setActiveHouseholdId(null);
     setAuthUser(null);
     setActiveMemberUid('');
@@ -724,7 +940,189 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     } else {
       finishRedirect();
     }
-  }, [revokeAllBlobUrls]);
+  }, [revokeAllBlobUrls, clearVaultMemory]);
+
+  // Zero-knowledge E2EE Vault actions
+  const setupHouseholdVault = useCallback(
+    async (passphrase: string): Promise<boolean> => {
+      if (!activeHouseholdId || !canManageHousehold) return false;
+      setVaultError('');
+      setVaultBusy(true);
+      try {
+        const { dek, vaultMeta, recoveryKey } = await createHouseholdVault({
+          householdId: activeHouseholdId,
+          passphrase,
+          enabledBy: actorName,
+          enabledAt: todayISO(),
+        });
+        await saveHouseholdFields(activeHouseholdId, { vault: vaultMeta });
+        await encryptAllExistingRecordsInFirestore(activeHouseholdId, dek);
+
+        setWorkspace((prev) => ({
+          ...prev,
+          household: { ...prev.household, vault: vaultMeta },
+        }));
+        setActiveVaultKey(dek);
+        setPendingRecoveryKey(recoveryKey);
+        setUnencryptedRecordCount(0);
+        return true;
+      } catch (err: unknown) {
+        setVaultError(
+          err instanceof Error
+            ? err.message
+            : 'Could not enable vault encryption. Please try again.'
+        );
+        return false;
+      } finally {
+        setVaultBusy(false);
+      }
+    },
+    [activeHouseholdId, canManageHousehold, actorName, setActiveVaultKey]
+  );
+
+  const acknowledgeRecoveryKey = useCallback(() => {
+    setPendingRecoveryKey(null);
+  }, []);
+
+  const unlockVault = useCallback(
+    async (passphrase: string): Promise<boolean> => {
+      const vaultMeta = workspaceRef.current.household.vault;
+      if (!activeHouseholdId || !vaultMeta) return false;
+      setVaultError('');
+      setVaultBusy(true);
+      try {
+        const dek = await unlockVaultWithPassphrase(
+          vaultMeta,
+          passphrase,
+          activeHouseholdId
+        );
+        setActiveVaultKey(dek);
+        return true;
+      } catch {
+        setVaultError('Incorrect vault passphrase. Please try again or use your Recovery Key.');
+        return false;
+      } finally {
+        setVaultBusy(false);
+      }
+    },
+    [activeHouseholdId, setActiveVaultKey]
+  );
+
+  const unlockWithRecoveryKey = useCallback(
+    async (recoveryKeyInput: string, newPassphrase?: string): Promise<boolean> => {
+      const vaultMeta = workspaceRef.current.household.vault;
+      if (!activeHouseholdId || !vaultMeta) return false;
+      setVaultError('');
+      setVaultBusy(true);
+      try {
+        if (newPassphrase && canManageHousehold) {
+          const { dek, updatedVaultMeta } = await rotateVaultPassphrase({
+            vaultMeta,
+            householdId: activeHouseholdId,
+            recoveryKey: recoveryKeyInput,
+            newPassphrase,
+            rotatedAt: todayISO(),
+          });
+          await saveHouseholdFields(activeHouseholdId, { vault: updatedVaultMeta });
+          setWorkspace((prev) => ({
+            ...prev,
+            household: { ...prev.household, vault: updatedVaultMeta },
+          }));
+          setActiveVaultKey(dek);
+          return true;
+        }
+        const dek = await unlockVaultWithRecoveryKey(
+          vaultMeta,
+          recoveryKeyInput,
+          activeHouseholdId
+        );
+        setActiveVaultKey(dek);
+        return true;
+      } catch {
+        setVaultError(
+          'Recovery key could not unlock this household vault. Double-check all characters.'
+        );
+        return false;
+      } finally {
+        setVaultBusy(false);
+      }
+    },
+    [activeHouseholdId, canManageHousehold, setActiveVaultKey]
+  );
+
+  const changeVaultPassphrase = useCallback(
+    async (currentPassphrase: string, newPassphrase: string): Promise<boolean> => {
+      const vaultMeta = workspaceRef.current.household.vault;
+      if (!activeHouseholdId || !vaultMeta || !canManageHousehold) return false;
+      setVaultError('');
+      setVaultBusy(true);
+      try {
+        const { dek, updatedVaultMeta } = await rotateVaultPassphrase({
+          vaultMeta,
+          householdId: activeHouseholdId,
+          currentPassphrase,
+          newPassphrase,
+          rotatedAt: todayISO(),
+        });
+        await saveHouseholdFields(activeHouseholdId, { vault: updatedVaultMeta });
+        setWorkspace((prev) => ({
+          ...prev,
+          household: { ...prev.household, vault: updatedVaultMeta },
+        }));
+        setActiveVaultKey(dek);
+        return true;
+      } catch {
+        setVaultError('Current vault passphrase is incorrect.');
+        return false;
+      } finally {
+        setVaultBusy(false);
+      }
+    },
+    [activeHouseholdId, canManageHousehold, setActiveVaultKey]
+  );
+
+  const lockVault = useCallback(() => {
+    revokeAllBlobUrls();
+    clearVaultMemory();
+    setWorkspace((prev) => ({
+      ...prev,
+      household: {
+        ...prev.household,
+        settings: { ...prev.household.settings, emergencyWhatToDoFirst: '' },
+      },
+      loans: [],
+      loanEvents: [],
+      policies: [],
+      investments: [],
+      investmentSnapshots: [],
+      documents: [],
+      reminders: [],
+      contacts: [],
+    }));
+  }, [revokeAllBlobUrls, clearVaultMemory]);
+
+  const encryptLegacyRecords = useCallback(async (): Promise<number> => {
+    const dek = vaultKeyRef.current;
+    if (!activeHouseholdId || !dek || !canWrite) return 0;
+    setVaultBusy(true);
+    setVaultError('');
+    try {
+      const { encryptedCount } = await encryptAllExistingRecordsInFirestore(
+        activeHouseholdId,
+        dek
+      );
+      plaintextCountsRef.current = {};
+      setUnencryptedRecordCount(0);
+      return encryptedCount;
+    } catch (err: unknown) {
+      setSyncError(
+        toUserFacingFirebaseError(err, 'Failed to encrypt legacy records.')
+      );
+      return 0;
+    } finally {
+      setVaultBusy(false);
+    }
+  }, [activeHouseholdId, canWrite]);
 
   // Household settings
   const updateHouseholdMeta = useCallback(
@@ -749,6 +1147,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         ...curr,
         household: { ...curr.household, name: nextName, drive: nextDrive },
       }));
+      if (updates.name?.trim()) {
+        setUserHouseholds((list) =>
+          list.map((h) => (h.id === prev.household.id ? { ...h, name: nextName } : h))
+        );
+      }
       if (activeHouseholdId) {
         runPersist(
           saveHouseholdFields(activeHouseholdId, { name: nextName, drive: nextDrive }),
@@ -772,7 +1175,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          saveHouseholdFields(activeHouseholdId, { settings: nextSettings }),
+          saveHouseholdFields(
+            activeHouseholdId,
+            { settings: nextSettings },
+            vaultKeyRef.current
+          ),
           'Failed to save household settings.'
         );
       }
@@ -810,7 +1217,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     }));
     if (activeHouseholdId && canWrite) {
       runPersist(
-        saveHouseholdFields(activeHouseholdId, { settings: nextSettings }),
+        saveHouseholdFields(
+          activeHouseholdId,
+          { settings: nextSettings },
+          vaultKeyRef.current
+        ),
         'Failed to update emergency review date.'
       );
     }
@@ -1071,11 +1482,12 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           policies: nextPolicies,
         }));
         if (activeHouseholdId) {
+          const dek = vaultKeyRef.current;
           runPersist(
             Promise.all([
-              saveLoanDoc(activeHouseholdId, loan),
-              saveLoanEventDoc(activeHouseholdId, initialEvent),
-              ...changed.map((p) => savePolicyDoc(activeHouseholdId, p)),
+              saveLoanDoc(activeHouseholdId, loan, dek),
+              saveLoanEventDoc(activeHouseholdId, initialEvent, dek),
+              ...changed.map((p) => savePolicyDoc(activeHouseholdId, p, dek)),
             ]),
             'Failed to save new loan to Firestore.'
           );
@@ -1107,10 +1519,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         policies: policySync ? policySync.nextPolicies : prev.policies,
       }));
       if (activeHouseholdId) {
+        const dek = vaultKeyRef.current;
         runPersist(
           Promise.all([
-            saveLoanDoc(activeHouseholdId, updatedLoan),
-            ...(policySync ? policySync.changed.map((p) => savePolicyDoc(activeHouseholdId, p)) : []),
+            saveLoanDoc(activeHouseholdId, updatedLoan, dek),
+            ...(policySync ? policySync.changed.map((p) => savePolicyDoc(activeHouseholdId, p, dek)) : []),
           ]),
           'Failed to update loan in Firestore.'
         );
@@ -1137,7 +1550,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          saveLoanDoc(activeHouseholdId, updatedLoan),
+          saveLoanDoc(activeHouseholdId, updatedLoan, vaultKeyRef.current),
           'Failed to update loan archive status.'
         );
       }
@@ -1172,11 +1585,12 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         ),
       }));
       if (activeHouseholdId) {
+        const dek = vaultKeyRef.current;
         runPersist(
           Promise.all([
             deleteLoanDocs(activeHouseholdId, id, eventIds),
-            ...changedPolicies.map((p) => savePolicyDoc(activeHouseholdId, p)),
-            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d)),
+            ...changedPolicies.map((p) => savePolicyDoc(activeHouseholdId, p, dek)),
+            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d, dek)),
           ]),
           'Failed to delete loan from Firestore.'
         );
@@ -1221,10 +1635,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           : prev.loans,
       }));
       if (activeHouseholdId) {
+        const dek = vaultKeyRef.current;
         runPersist(
           Promise.all([
-            saveLoanEventDoc(activeHouseholdId, event),
-            ...(updatedLoan ? [saveLoanDoc(activeHouseholdId, updatedLoan)] : []),
+            saveLoanEventDoc(activeHouseholdId, event, dek),
+            ...(updatedLoan ? [saveLoanDoc(activeHouseholdId, updatedLoan, dek)] : []),
           ]),
           'Failed to record loan balance update.'
         );
@@ -1260,10 +1675,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           loans: nextLoans,
         }));
         if (activeHouseholdId) {
+          const dek = vaultKeyRef.current;
           runPersist(
             Promise.all([
-              savePolicyDoc(activeHouseholdId, policy),
-              ...changed.map((l) => saveLoanDoc(activeHouseholdId, l)),
+              savePolicyDoc(activeHouseholdId, policy, dek),
+              ...changed.map((l) => saveLoanDoc(activeHouseholdId, l, dek)),
             ]),
             'Failed to save insurance policy.'
           );
@@ -1295,10 +1711,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         loans: loanSync ? loanSync.nextLoans : prev.loans,
       }));
       if (activeHouseholdId) {
+        const dek = vaultKeyRef.current;
         runPersist(
           Promise.all([
-            savePolicyDoc(activeHouseholdId, updated),
-            ...(loanSync ? loanSync.changed.map((l) => saveLoanDoc(activeHouseholdId, l)) : []),
+            savePolicyDoc(activeHouseholdId, updated, dek),
+            ...(loanSync ? loanSync.changed.map((l) => saveLoanDoc(activeHouseholdId, l, dek)) : []),
           ]),
           'Failed to update insurance policy.'
         );
@@ -1325,7 +1742,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          savePolicyDoc(activeHouseholdId, updated),
+          savePolicyDoc(activeHouseholdId, updated, vaultKeyRef.current),
           'Failed to update policy archive status.'
         );
       }
@@ -1357,11 +1774,12 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         documents: curr.documents.map((d) => changedDocs.find((cd) => cd.id === d.id) ?? d),
       }));
       if (activeHouseholdId) {
+        const dek = vaultKeyRef.current;
         runPersist(
           Promise.all([
             deletePolicyDoc(activeHouseholdId, id),
-            ...changedLoans.map((l) => saveLoanDoc(activeHouseholdId, l)),
-            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d)),
+            ...changedLoans.map((l) => saveLoanDoc(activeHouseholdId, l, dek)),
+            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d, dek)),
           ]),
           'Failed to delete policy from Firestore.'
         );
@@ -1398,7 +1816,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          savePolicyDoc(activeHouseholdId, updated),
+          savePolicyDoc(activeHouseholdId, updated, vaultKeyRef.current),
           'Failed to save policy review note.'
         );
       }
@@ -1439,10 +1857,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           investmentSnapshots: [firstSnapshot, ...prev.investmentSnapshots],
         }));
         if (activeHouseholdId) {
+          const dek = vaultKeyRef.current;
           runPersist(
             Promise.all([
-              saveInvestmentDoc(activeHouseholdId, inv),
-              saveInvestmentSnapshotDoc(activeHouseholdId, firstSnapshot),
+              saveInvestmentDoc(activeHouseholdId, inv, dek),
+              saveInvestmentSnapshotDoc(activeHouseholdId, firstSnapshot, dek),
             ]),
             'Failed to save investment.'
           );
@@ -1471,7 +1890,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          saveInvestmentDoc(activeHouseholdId, updated),
+          saveInvestmentDoc(activeHouseholdId, updated, vaultKeyRef.current),
           'Failed to update investment.'
         );
       }
@@ -1497,7 +1916,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          saveInvestmentDoc(activeHouseholdId, updated),
+          saveInvestmentDoc(activeHouseholdId, updated, vaultKeyRef.current),
           'Failed to update investment status.'
         );
       }
@@ -1529,10 +1948,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         documents: curr.documents.map((d) => changedDocs.find((cd) => cd.id === d.id) ?? d),
       }));
       if (activeHouseholdId) {
+        const dek = vaultKeyRef.current;
         runPersist(
           Promise.all([
             deleteInvestmentDocs(activeHouseholdId, id, snapIds),
-            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d)),
+            ...changedDocs.map((d) => saveDocumentMeta(activeHouseholdId, d, dek)),
           ]),
           'Failed to delete investment from Firestore.'
         );
@@ -1581,10 +2001,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           : prev.investments,
       }));
       if (activeHouseholdId) {
+        const dek = vaultKeyRef.current;
         runPersist(
           Promise.all([
-            saveInvestmentSnapshotDoc(activeHouseholdId, snapshot),
-            ...(updatedInv ? [saveInvestmentDoc(activeHouseholdId, updatedInv)] : []),
+            saveInvestmentSnapshotDoc(activeHouseholdId, snapshot, dek),
+            ...(updatedInv ? [saveInvestmentDoc(activeHouseholdId, updatedInv, dek)] : []),
           ]),
           'Failed to save valuation snapshot.'
         );
@@ -1617,7 +2038,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         }));
         if (activeHouseholdId) {
           runPersist(
-            saveDocumentMeta(activeHouseholdId, docItem),
+            saveDocumentMeta(activeHouseholdId, docItem, vaultKeyRef.current),
             'Failed to save document metadata to Firestore.'
           );
         }
@@ -1665,7 +2086,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          saveDocumentMeta(activeHouseholdId, updated),
+          saveDocumentMeta(activeHouseholdId, updated, vaultKeyRef.current),
           'Failed to update document metadata.'
         );
       }
@@ -1691,7 +2112,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          saveDocumentMeta(activeHouseholdId, updated),
+          saveDocumentMeta(activeHouseholdId, updated, vaultKeyRef.current),
           'Failed to update document links.'
         );
       }
@@ -1737,7 +2158,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         setWorkspace((prev) => ({ ...prev, reminders: [reminder, ...prev.reminders] }));
         if (activeHouseholdId) {
           runPersist(
-            saveReminderDoc(activeHouseholdId, reminder),
+            saveReminderDoc(activeHouseholdId, reminder, vaultKeyRef.current),
             'Failed to save reminder.'
           );
         }
@@ -1766,7 +2187,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          saveReminderDoc(activeHouseholdId, updated),
+          saveReminderDoc(activeHouseholdId, updated, vaultKeyRef.current),
           'Failed to update reminder.'
         );
       }
@@ -1807,7 +2228,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       setWorkspace((prev) => ({ ...prev, contacts: [...prev.contacts, contact] }));
       if (activeHouseholdId) {
         runPersist(
-          saveContactDoc(activeHouseholdId, contact),
+          saveContactDoc(activeHouseholdId, contact, vaultKeyRef.current),
           'Failed to save emergency contact.'
         );
       }
@@ -1833,7 +2254,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       }));
       if (activeHouseholdId) {
         runPersist(
-          saveContactDoc(activeHouseholdId, updated),
+          saveContactDoc(activeHouseholdId, updated, vaultKeyRef.current),
           'Failed to update emergency contact.'
         );
       }
@@ -1900,7 +2321,21 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     syncError,
     clearSyncError,
     authUser,
+    userHouseholds,
     isLiveFirestore,
+    vaultStatus,
+    vaultBusy,
+    vaultError,
+    clearVaultError,
+    pendingRecoveryKey,
+    unencryptedRecordCount,
+    setupHouseholdVault,
+    acknowledgeRecoveryKey,
+    unlockVault,
+    unlockWithRecoveryKey,
+    changeVaultPassphrase,
+    lockVault,
+    encryptLegacyRecords,
     workspace,
     currentMember,
     canWrite,
@@ -1908,6 +2343,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     signInWithGoogle,
     finishFirstTimeProfile,
     acceptInviteCode,
+    switchHousehold,
     startOnboarding,
     switchActiveMember,
     resetSampleData,

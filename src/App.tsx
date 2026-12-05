@@ -17,6 +17,9 @@ import { LoanFormDrawer } from './features/loans/LoanFormDrawer';
 const OnboardingWizard = lazy(() =>
   import('./features/auth/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard }))
 );
+const VaultGateScreen = lazy(() =>
+  import('./features/auth/VaultGateScreen').then((m) => ({ default: m.VaultGateScreen }))
+);
 const LoansView = lazy(() =>
   import('./features/loans/LoansView').then((m) => ({ default: m.LoansView }))
 );
@@ -51,7 +54,8 @@ function RouteFallback() {
 }
 
 function HomefolioRouter() {
-  const { authMode, authChecking, authUser, syncError, clearSyncError } = useHousehold();
+  const { authMode, authChecking, authUser, vaultStatus, syncError, clearSyncError } =
+    useHousehold();
   const { route, navigate } = useRoute();
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -84,6 +88,18 @@ function HomefolioRouter() {
     return (
       <Suspense fallback={<RouteFallback />}>
         <OnboardingWizard key={authUser?.uid ?? 'setup'} />
+      </Suspense>
+    );
+  }
+
+  if (
+    vaultStatus === 'loading' ||
+    vaultStatus === 'needs_setup' ||
+    vaultStatus === 'locked'
+  ) {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <VaultGateScreen />
       </Suspense>
     );
   }

@@ -1,0 +1,129 @@
+/* Structured Repayment Account Modal — Crisp Paper Bento */
+
+.repay-modal-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.repay-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.repay-bank-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.77rem;
+  font-weight: 600;
+  transition: background 130ms ease, border-color 130ms ease;
+}
+
+.repay-bank-pill:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+
+.repay-bank-pill.is-selected {
+  box-shadow: var(--shadow-xs);
+}
+
+.repay-bank-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.repay-bank-input-mark {
+  position: absolute;
+  left: 10px;
+  display: inline-flex;
+  pointer-events: none;
+}
+
+.repay-bank-input {
+  padding-left: 42px;
+}
+
+.repay-live-tag {
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--brand-ink);
+}
+
+.repay-member-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px 5px 6px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.repay-member-pill:hover {
+  background: var(--bg-subtle);
+}
+
+.repay-member-pill.is-selected {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+}
+
+.repay-member-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.repay-member-check {
+  color: var(--brand);
+  flex-shrink: 0;
+}
+
+.repay-choice-pill {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.repay-choice-pill:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.repay-choice-pill.is-selected {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--ink-inverse);
+}

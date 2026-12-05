@@ -1,27 +1,33 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
+  ArrowLeft,
   Check,
-  Cloud,
-  Database,
+  ChevronRight,
+  Copy,
   Download,
   Edit3,
-  HardDrive,
+  FolderLock,
+  KeyRound,
+  Lock,
   LogOut,
   Phone,
   Plus,
-  RefreshCw,
   ShieldCheck,
   Smartphone,
   Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { getFirebaseEnvSummary } from '../../config/firebaseEnv';
 import { useHousehold } from '../../context/HouseholdContext';
-import { MEMBER_ROLE_LABELS, OWNER_SWATCHES } from '../../data/labels';
+import { MEMBER_ROLE_LABELS } from '../../data/labels';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
-import { INTEGRATION_ARCHITECTURE_NOTES } from '../../services/storageAdapter';
-import type { AppRoute, EmergencyContact } from '../../types/finance';
+import { validateVaultPassphrase } from '../../services/vaultCrypto';
+import type {
+  AppRoute,
+  EmergencyContact,
+  HouseholdInvite,
+  HouseholdMember,
+} from '../../types/finance';
 import { exportHouseholdJson, exportSummaryCsv } from '../../utils/export';
 import { formatDate, getInitials } from '../../utils/format';
 import { maskEmail } from '../../utils/mask';
@@ -30,7 +36,9 @@ import { Button } from '../../components/ui/Button';
 import { Card, CardHeader } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { SelectField, TextField } from '../../components/ui/Field';
+import { Modal } from '../../components/ui/Modal';
 import { NoticeBanner } from '../../components/ui/NoticeBanner';
+import { NewPassphraseFields } from '../../components/vault/NewPassphraseFields';
 import { ContactFormModal } from './ContactFormModal';
 import './SettingsView.css';
 
@@ -43,89 +51,243 @@ interface SettingsViewProps {
 }
 
 export function SettingsView({
-  activeTab = 'sharing',
+  activeTab,
   onNavigate,
   onOpenShare,
 }: SettingsViewProps) {
   const {
+    authUser,
+    authBusy,
+    authError,
+    clearAuthError,
+    acceptInviteCode,
+    userHouseholds,
+    switchHousehold,
+    isLiveFirestore,
+    vaultBusy,
+    vaultError,
+    clearVaultError,
+    unencryptedRecordCount,
+    lockVault,
+    changeVaultPassphrase,
+    encryptLegacyRecords,
     workspace,
     currentMember,
     canWrite,
     canManageHousehold,
     updateHouseholdMeta,
     updateSettings,
-    addOwnerLabel,
-    removeOwnerLabel,
-    switchActiveMember,
+    revokeInvite,
+    toggleMemberDriveAccess,
+    removeMember,
     deleteContact,
-    startOnboarding,
-    resetSampleData,
     clearAllHouseholdRecords,
     signOut,
   } = useHousehold();
 
   const pwa = usePwaInstall();
-  const firebaseEnv = getFirebaseEnvSummary();
 
   const [hhName, setHhName] = useState(workspace.household.name);
-  const [driveFolder, setDriveFolder] = useState(workspace.household.drive.rootFolderName);
   const [savedProfile, setSavedProfile] = useState(false);
 
-  const [newLabelName, setNewLabelName] = useState('');
-  const [newLabelRel, setNewLabelRel] = useState('Child');
+  useEffect(() => {
+    setHhName(workspace.household.name);
+  }, [workspace.household.id, workspace.household.name]);
 
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<EmergencyContact | undefined>();
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
-  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [exportStatus, setExportStatus] = useState('');
+
+  const [joinModalOpen, setJoinModalOpen] = useState(false);
+  const [inviteCode, setInviteCode] = useState('');
+  const [joinLocalError, setJoinLocalError] = useState('');
+
+  const [rotatePassModalOpen, setRotatePassModalOpen] = useState(false);
+  const [currPassInput, setCurrPassInput] = useState('');
+  const [nextPassInput, setNextPassInput] = useState('');
+  const [confirmNextPassInput, setConfirmNextPassInput] = useState('');
+  const [passLocalError, setPassLocalError] = useState('');
+  const [vaultBannerMsg, setVaultBannerMsg] = useState('');
+
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+  const [memberToRemove, setMemberToRemove] = useState<HouseholdMember | null>(null);
+  const [inviteToRevoke, setInviteToRevoke] = useState<HouseholdInvite | null>(null);
+
+  const pendingInvites = workspace.invites.filter((i) => i.status === 'pending');
+
+  const handleCopyInvite = async (inv: HouseholdInvite) => {
+    const message = `You're invited to join "${workspace.household.name}" on Homefolio. Sign in with Google using your invited email and enter code: ${inv.inviteCode}`;
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopiedInviteId(inv.id);
+      window.setTimeout(() => {
+        setCopiedInviteId((prev) => (prev === inv.id ? null : prev));
+      }, 2000);
+    } catch {
+      setCopiedInviteId(null);
+    }
+  };
 
   const setTab = (tab: SettingsTab) => {
     onNavigate({ page: 'settings', tab });
   };
 
+  const openJoinModal = () => {
+    setJoinLocalError('');
+    clearAuthError();
+    setInviteCode('');
+    setJoinModalOpen(true);
+  };
+
   const handleSaveProfile = (e: FormEvent) => {
     e.preventDefault();
     if (!hhName.trim()) return;
-    updateHouseholdMeta({ name: hhName, driveFolderName: driveFolder });
+    updateHouseholdMeta({ name: hhName });
     setSavedProfile(true);
     window.setTimeout(() => setSavedProfile(false), 2000);
   };
 
-  const handleAddLabel = (e: FormEvent) => {
+  const handleJoinSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!newLabelName.trim()) return;
-    const color =
-      OWNER_SWATCHES[workspace.ownerLabels.length % OWNER_SWATCHES.length];
-    addOwnerLabel({ name: newLabelName.trim(), relationship: newLabelRel, color });
-    setNewLabelName('');
+    setJoinLocalError('');
+    clearAuthError();
+    if (!inviteCode.trim()) {
+      setJoinLocalError('Please enter an invite code.');
+      return;
+    }
+    const ok = await acceptInviteCode(inviteCode, currentMember.displayName);
+    if (ok) {
+      setInviteCode('');
+      setJoinModalOpen(false);
+      onNavigate({ page: 'overview' });
+    }
   };
 
-  const tabs: Array<{ id: SettingsTab; label: string; icon: typeof Users }> = [
-    { id: 'sharing', label: 'Household & Sharing', icon: Users },
-    { id: 'contacts', label: 'Contacts', icon: Phone },
-    { id: 'integrations', label: 'Firestore & Drive', icon: Cloud },
-    { id: 'export', label: 'Export & Backup', icon: Download },
-    { id: 'account', label: 'Account & App', icon: ShieldCheck },
+  const hasSelectedSection = Boolean(activeTab);
+  const currentTab: SettingsTab = activeTab ?? 'sharing';
+  const householdCount = Math.max(userHouseholds.length, 1);
+
+  const tabs: Array<{
+    id: SettingsTab;
+    label: string;
+    description: string;
+    badge?: string;
+    icon: typeof Users;
+  }> = [
+    {
+      id: 'sharing',
+      label: 'Household & Sharing',
+      description: `${householdCount} ${householdCount === 1 ? 'household' : 'households'} · ${workspace.members.length} ${workspace.members.length === 1 ? 'member' : 'members'}`,
+      badge: pendingInvites.length > 0 ? `${pendingInvites.length} pending` : undefined,
+      icon: Users,
+    },
+    {
+      id: 'contacts',
+      label: 'Contacts',
+      description:
+        workspace.contacts.length === 0
+          ? 'Add emergency & advisor contacts'
+          : `${workspace.contacts.length} saved ${workspace.contacts.length === 1 ? 'contact' : 'contacts'}`,
+      icon: Phone,
+    },
+    {
+      id: 'integrations',
+      label: 'Document Storage',
+      description: workspace.household.drive.connected
+        ? 'Google Drive · Connected'
+        : 'Google Drive · Coming soon',
+      icon: FolderLock,
+    },
+    {
+      id: 'export',
+      label: 'Export & Backup',
+      description: 'Download JSON or spreadsheet copies',
+      icon: Download,
+    },
+    {
+      id: 'account',
+      label: 'Account & App',
+      description: 'Install app, join household, sign out',
+      icon: ShieldCheck,
+    },
   ];
 
+  const currentTabMeta = tabs.find((t) => t.id === currentTab) ?? tabs[0];
+
   return (
-    <div className="stack-lg">
-      <div className="page-header">
+    <div
+      className={`stack-lg settings-page ${
+        hasSelectedSection ? 'settings-mobile-detail' : 'settings-mobile-index'
+      }`}
+    >
+      <div className="page-header settings-overview-header">
         <div>
           <h1 className="page-title">Settings</h1>
           <p className="page-desc">
-            Manage household sharing, record owner labels, Firebase/Drive integration
-            readiness, and backups.
+            Manage your household profile, family access, emergency contacts, and backups.
           </p>
         </div>
-        <Button variant="soft" size="sm" onClick={onOpenShare}>
-          <UserPlus size={14} /> Share with family
-        </Button>
+        <div className="page-actions settings-page-actions">
+          <Button variant="secondary" size="sm" onClick={openJoinModal}>
+            <KeyRound size={14} /> Join household
+          </Button>
+          <Button variant="soft" size="sm" onClick={onOpenShare}>
+            <UserPlus size={14} /> Share with family
+          </Button>
+        </div>
       </div>
 
-      <div className="tabs-bar" role="tablist" aria-label="Settings sections">
+      <div className="settings-mobile-detail-header">
+        <button
+          type="button"
+          className="back-btn"
+          onClick={() => onNavigate({ page: 'settings' })}
+        >
+          <ArrowLeft size={16} /> Settings
+        </button>
+        <div>
+          <h1 className="page-title">{currentTabMeta.label}</h1>
+          <p className="page-desc">{currentTabMeta.description}</p>
+        </div>
+      </div>
+
+      <nav className="card settings-mobile-menu" aria-label="Settings sections">
+        <div className="list-divider">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                className="settings-menu-item"
+                onClick={() => setTab(tab.id)}
+              >
+                <span className="settings-menu-icon" aria-hidden="true">
+                  <Icon size={18} />
+                </span>
+                <span className="settings-menu-text">
+                  <span className="settings-menu-title">{tab.label}</span>
+                  <span className="settings-menu-desc">{tab.description}</span>
+                </span>
+                {tab.badge ? <Badge tone="warn">{tab.badge}</Badge> : null}
+                <ChevronRight
+                  size={17}
+                  className="settings-menu-chevron"
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <div
+        className="tabs-bar settings-desktop-tabs"
+        role="tablist"
+        aria-label="Settings sections"
+      >
         {tabs.map((tab) => {
           const Icon = tab.icon;
           return (
@@ -133,8 +295,8 @@ export function SettingsView({
               key={tab.id}
               type="button"
               role="tab"
-              aria-selected={activeTab === tab.id}
-              className={`tab-btn ${activeTab === tab.id ? 'active' : ''}`.trim()}
+              aria-selected={currentTab === tab.id}
+              className={`tab-btn ${currentTab === tab.id ? 'active' : ''}`.trim()}
               onClick={() => setTab(tab.id)}
             >
               <Icon size={15} />
@@ -144,36 +306,95 @@ export function SettingsView({
         })}
       </div>
 
+      <div className="settings-section-body">
       {/* TAB 1: Household & Family Sharing */}
-      {activeTab === 'sharing' ? (
+      {currentTab === 'sharing' ? (
         <div className="stack-lg">
           <Card>
             <CardHeader
+              title={`Your households (${householdCount})`}
+              subtitle="Switch between households you belong to or join another with an invite code"
+              action={
+                <Button variant="secondary" size="sm" onClick={openJoinModal}>
+                  <KeyRound size={14} /> Join with invite code
+                </Button>
+              }
+            />
+            <div className="list-divider">
+              {(userHouseholds.length > 0
+                ? userHouseholds
+                : [
+                    {
+                      id: workspace.household.id,
+                      name: workspace.household.name,
+                      role: currentMember.role,
+                    },
+                  ]
+              ).map((hh) => {
+                const isActive = hh.id === workspace.household.id;
+                return (
+                  <div key={hh.id} className="settings-row">
+                    <div className="flex-row settings-row-main">
+                      <span className="avatar-circle lg" aria-hidden="true">
+                        {getInitials(hh.name)}
+                      </span>
+                      <div className="settings-row-body">
+                        <div className="flex-row flex-wrap">
+                          <strong style={{ fontSize: '0.9rem' }}>{hh.name}</strong>
+                          <Badge
+                            tone={
+                              hh.role === 'owner'
+                                ? 'goal'
+                                : hh.role === 'member'
+                                  ? 'active'
+                                  : 'stale'
+                            }
+                          >
+                            {MEMBER_ROLE_LABELS[hh.role]}
+                          </Badge>
+                          {isActive ? <Badge tone="active">Active</Badge> : null}
+                        </div>
+                        <div className="text-muted" style={{ fontSize: '0.76rem' }}>
+                          {isActive
+                            ? 'Currently viewing this household'
+                            : 'Shared household you belong to'}
+                        </div>
+                      </div>
+                    </div>
+                    {!isActive ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="settings-row-action-single"
+                        onClick={() => void switchHousehold(hh.id)}
+                      >
+                        Switch
+                      </Button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
               title="Household profile & preferences"
-              subtitle={`Currency: ${workspace.household.defaultCurrency} (₹) · Created ${formatDate(workspace.household.createdAt)}`}
+              subtitle={`Currency: Indian Rupee (₹) · Created ${formatDate(workspace.household.createdAt)}`}
             />
             <form className="card-pad form-stack" onSubmit={handleSaveProfile}>
-              <div className="form-grid-2">
-                <TextField
-                  id="set-hh-name"
-                  label="Household name"
-                  value={hhName}
-                  onChange={(e) => setHhName(e.target.value)}
-                  disabled={!canManageHousehold}
-                />
-                <TextField
-                  id="set-drive-folder"
-                  label="Google Drive root folder name"
-                  value={driveFolder}
-                  onChange={(e) => setDriveFolder(e.target.value)}
-                  disabled={!canManageHousehold}
-                />
-              </div>
+              <TextField
+                id="set-hh-name"
+                label="Household name"
+                value={hhName}
+                onChange={(e) => setHhName(e.target.value)}
+                disabled={!canManageHousehold}
+              />
 
               <div className="form-grid-2">
                 <SelectField
                   id="set-stale-days"
-                  label="Mark records stale after"
+                  label="Remind to review records after"
                   value={String(workspace.household.settings.staleThresholdDays)}
                   onChange={(e) =>
                     updateSettings({ staleThresholdDays: Number(e.target.value) })
@@ -181,9 +402,9 @@ export function SettingsView({
                   disabled={!canWrite}
                 >
                   <option value="30">30 days</option>
-                  <option value="60">60 days</option>
+                  <option value="60">60 days (recommended)</option>
                   <option value="90">90 days</option>
-                  <option value="180">180 days</option>
+                  <option value="180">6 months</option>
                 </SelectField>
 
                 <SelectField
@@ -196,7 +417,7 @@ export function SettingsView({
                   disabled={!canWrite}
                 >
                   <option value="6">Next 6 months</option>
-                  <option value="12">Next 12 months (PRD default)</option>
+                  <option value="12">Next 12 months (recommended)</option>
                   <option value="18">Next 18 months</option>
                 </SelectField>
               </div>
@@ -217,14 +438,14 @@ export function SettingsView({
               </label>
 
               {canManageHousehold ? (
-                <div className="flex-row">
+                <div className="flex-row settings-form-submit">
                   <Button type="submit" variant="primary" size="sm">
                     {savedProfile ? (
                       <>
                         <Check size={14} /> Saved
                       </>
                     ) : (
-                      'Save household profile'
+                      'Save changes'
                     )}
                   </Button>
                 </div>
@@ -235,19 +456,19 @@ export function SettingsView({
           <Card>
             <CardHeader
               title={`Family members (${workspace.members.length})`}
-              subtitle="Invite your spouse or family members and manage permissions"
+              subtitle="Invite your spouse or trusted relatives and manage access"
               action={
                 <Button variant="primary" size="sm" onClick={onOpenShare}>
-                  <UserPlus size={14} /> Invite / Manage
+                  <UserPlus size={14} /> Invite member
                 </Button>
               }
             />
             <div className="list-divider">
               {workspace.members.map((m) => (
                 <div key={m.uid} className="settings-row">
-                  <div className="flex-row">
+                  <div className="flex-row settings-row-main">
                     <span className="avatar-circle lg">{getInitials(m.displayName)}</span>
-                    <div>
+                    <div className="settings-row-body">
                       <div className="flex-row flex-wrap">
                         <strong style={{ fontSize: '0.9rem' }}>{m.displayName}</strong>
                         <Badge
@@ -262,102 +483,101 @@ export function SettingsView({
                           {MEMBER_ROLE_LABELS[m.role]}
                         </Badge>
                         {m.uid === currentMember.uid ? (
-                          <Badge tone="neutral">Current session</Badge>
+                          <Badge tone="neutral">You</Badge>
                         ) : null}
                       </div>
                       <div className="text-muted" style={{ fontSize: '0.78rem' }}>
                         {maskEmail(m.email)} · {m.relationship} ·{' '}
-                        {m.driveAccessGranted ? 'Drive vault shared' : 'No Drive access'}
+                        {m.driveAccessGranted
+                          ? 'Documents shared'
+                          : 'No document access'}
                       </div>
                     </div>
                   </div>
-                  {m.uid !== currentMember.uid ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => switchActiveMember(m.uid)}
-                    >
-                      Switch to view as {m.displayName.split(' ')[0]}
-                    </Button>
+                  {canManageHousehold && m.role !== 'owner' ? (
+                    <div className="flex-row settings-row-actions settings-row-actions-split">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => toggleMemberDriveAccess(m.uid)}
+                      >
+                        {m.driveAccessGranted ? 'Hide docs' : 'Share docs'}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove ${m.displayName}`}
+                        onClick={() => setMemberToRemove(m)}
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    </div>
                   ) : null}
                 </div>
               ))}
             </div>
           </Card>
 
-          <Card>
-            <CardHeader
-              title="Record owner labels"
-              subtitle="Tag loans, policies, investments, and documents by person (even without a login)"
-            />
-            <div className="card-pad stack-md">
-              <div className="grid-2">
-                {workspace.ownerLabels.map((lbl) => (
-                  <div key={lbl.id} className="owner-label-chip-row">
-                    <div className="flex-row">
-                      <span className="owner-dot" style={{ backgroundColor: lbl.color }} />
-                      <div>
-                        <strong style={{ fontSize: '0.86rem' }}>{lbl.name}</strong>
-                        <span className="text-muted" style={{ fontSize: '0.76rem', marginLeft: 6 }}>
-                          {lbl.relationship}
-                        </span>
+          {pendingInvites.length > 0 ? (
+            <Card>
+              <CardHeader
+                title={`Pending invites (${pendingInvites.length})`}
+                subtitle="Share the invite message so your family member can join after signing in with Google"
+              />
+              <div className="list-divider">
+                {pendingInvites.map((inv) => (
+                  <div key={inv.id} className="settings-row">
+                    <div className="settings-row-main settings-row-body">
+                      <div className="flex-row flex-wrap">
+                        <strong style={{ fontSize: '0.9rem' }}>{inv.inviteeName}</strong>
+                        <Badge tone="warn">Pending</Badge>
+                        <span className="settings-code-pill">{inv.inviteCode}</span>
+                      </div>
+                      <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                        {maskEmail(inv.email)} · {inv.relationship} ·{' '}
+                        {MEMBER_ROLE_LABELS[inv.role]} · Expires {formatDate(inv.expiresAt)}
                       </div>
                     </div>
-                    {canManageHousehold && workspace.ownerLabels.length > 1 ? (
+                    <div className="flex-row settings-row-actions settings-row-actions-equal">
                       <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove owner label ${lbl.name}`}
-                        onClick={() => removeOwnerLabel(lbl.id)}
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void handleCopyInvite(inv)}
                       >
-                        <Trash2 size={14} />
+                        {copiedInviteId === inv.id ? (
+                          <>
+                            <Check size={13} /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={13} /> Copy
+                          </>
+                        )}
                       </Button>
-                    ) : null}
+                      {canManageHousehold ? (
+                        <Button
+                          variant="danger-soft"
+                          size="sm"
+                          onClick={() => setInviteToRevoke(inv)}
+                        >
+                          Revoke
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                 ))}
               </div>
-
-              {canManageHousehold ? (
-                <form className="form-grid-2" onSubmit={handleAddLabel}>
-                  <TextField
-                    id="set-new-lbl"
-                    label="Add person / label"
-                    placeholder="e.g. Mom, Aarav, HUF"
-                    value={newLabelName}
-                    onChange={(e) => setNewLabelName(e.target.value)}
-                  />
-                  <div className="flex-row" style={{ alignItems: 'flex-end' }}>
-                    <div style={{ flex: 1 }}>
-                      <SelectField
-                        id="set-new-rel"
-                        label="Relationship"
-                        value={newLabelRel}
-                        onChange={(e) => setNewLabelRel(e.target.value)}
-                      >
-                        <option value="Spouse">Spouse / Partner</option>
-                        <option value="Child">Child</option>
-                        <option value="Parent">Parent</option>
-                        <option value="Joint">Joint</option>
-                        <option value="Other">Other</option>
-                      </SelectField>
-                    </div>
-                    <Button type="submit" variant="secondary" style={{ height: 40 }}>
-                      <Plus size={14} /> Add
-                    </Button>
-                  </div>
-                </form>
-              ) : null}
-            </div>
-          </Card>
+            </Card>
+          ) : null}
         </div>
       ) : null}
 
       {/* TAB 2: Emergency Contacts */}
-      {activeTab === 'contacts' ? (
+      {currentTab === 'contacts' ? (
         <Card>
           <CardHeader
             title={`Emergency & provider contacts (${workspace.contacts.length})`}
-            subtitle="Surfaced prominently in the read-only Emergency Guide"
+            subtitle="Shown clearly inside the read-only Emergency Guide"
             action={
               canWrite ? (
                 <Button
@@ -375,13 +595,14 @@ export function SettingsView({
           />
           {workspace.contacts.length === 0 ? (
             <div className="card-pad text-muted" style={{ fontSize: '0.86rem' }}>
-              No contacts added yet.
+              No contacts added yet. Add your bank manager, employer HR desk, or tax
+              advisor so your family always knows who to call.
             </div>
           ) : (
             <div className="list-divider">
               {workspace.contacts.map((c) => (
                 <div key={c.id} className="settings-row">
-                  <div style={{ minWidth: 0 }}>
+                  <div className="settings-row-main settings-row-body">
                     <div className="flex-row flex-wrap">
                       <strong>{c.name}</strong>
                       {c.priority === 'primary' ? (
@@ -395,13 +616,16 @@ export function SettingsView({
                       {c.email ? ` · ${maskEmail(c.email)}` : ''}
                     </div>
                     {c.notes ? (
-                      <div className="text-secondary" style={{ fontSize: '0.78rem', marginTop: 2 }}>
+                      <div
+                        className="text-secondary"
+                        style={{ fontSize: '0.78rem', marginTop: 2 }}
+                      >
                         {c.notes}
                       </div>
                     ) : null}
                   </div>
                   {canWrite ? (
-                    <div className="flex-row">
+                    <div className="flex-row settings-row-icon-actions">
                       <Button
                         variant="ghost"
                         size="icon"
@@ -430,133 +654,86 @@ export function SettingsView({
         </Card>
       ) : null}
 
-      {/* TAB 3: Integrations (Firebase Auth, Firestore & Google Drive) */}
-      {activeTab === 'integrations' ? (
+      {/* TAB 3: Document Storage (plain-language Google Drive connection) */}
+      {currentTab === 'integrations' ? (
         <div className="stack-md">
-          <NoticeBanner tone="info">
-            Environment variables are loaded from your gitignored <code>.env.local</code>{' '}
-            file via <code>src/config/firebaseEnv.ts</code> — zero keys are hardcoded in
-            source code. Live SDK wiring comes in the next step.
-          </NoticeBanner>
-
           <Card className="integration-card">
-            <div className="flex-between flex-wrap">
-              <div className="flex-row">
-                <ShieldCheck size={19} className="text-positive" />
-                <div>
-                  <h2 className="card-title">{INTEGRATION_ARCHITECTURE_NOTES.auth.provider}</h2>
+            <div className="flex-between flex-wrap settings-card-split">
+              <div className="flex-row settings-row-main">
+                <FolderLock size={19} className="text-positive" style={{ flexShrink: 0 }} />
+                <div className="settings-row-body">
+                  <h2 className="card-title">Google Drive</h2>
                   <p className="card-subtitle">
-                    {firebaseEnv.configured
-                      ? `Env configured · Auth domain: ${firebaseEnv.authDomain}`
-                      : 'Env variables pending (.env.local)'}
+                    Folder name: {workspace.household.drive.rootFolderName}
                   </p>
                 </div>
               </div>
-              <Badge tone={firebaseEnv.configured ? 'active' : 'warn'}>
-                {firebaseEnv.configured ? 'Env Ready' : 'Not Configured'}
+              <Badge tone={workspace.household.drive.connected ? 'active' : 'neutral'}>
+                {workspace.household.drive.connected ? 'Connected' : 'Coming soon'}
               </Badge>
             </div>
             <ul className="integration-list">
-              {INTEGRATION_ARCHITECTURE_NOTES.auth.securityControls.map((c) => (
-                <li key={c}>{c}</li>
-              ))}
+              <li>
+                Policy documents, loan statements, and claim cards stay in your own
+                private Google Drive folder.
+              </li>
+              <li>
+                Homefolio only accesses the dedicated folder created for your household —
+                never the rest of your Drive.
+              </li>
+              <li>
+                No public links are ever created; access stays limited to invited family
+                members.
+              </li>
             </ul>
           </Card>
 
           <Card className="integration-card">
-            <div className="flex-between flex-wrap">
-              <div className="flex-row">
-                <Database size={19} className="text-positive" />
-                <div>
-                  <h2 className="card-title">{INTEGRATION_ARCHITECTURE_NOTES.database.provider}</h2>
+            <div className="flex-between flex-wrap settings-card-split">
+              <div className="flex-row settings-row-main">
+                <ShieldCheck size={19} className="text-positive" style={{ flexShrink: 0 }} />
+                <div className="settings-row-body">
+                  <h2 className="card-title">Google Account</h2>
                   <p className="card-subtitle">
-                    {firebaseEnv.configured
-                      ? `Project ID: ${firebaseEnv.projectId} · Ready to connect`
-                      : `Missing: ${firebaseEnv.missingKeys.join(', ')}`}
+                    {authUser ? `Signed in as ${authUser.email}` : 'Not signed in'}
                   </p>
                 </div>
               </div>
-              <Badge tone={firebaseEnv.configured ? 'active' : 'warn'}>
-                {firebaseEnv.configured ? 'Env Ready' : 'Missing Env'}
-              </Badge>
+              <Badge tone="active">Connected</Badge>
             </div>
             <ul className="integration-list">
-              {INTEGRATION_ARCHITECTURE_NOTES.database.securityControls.map((c) => (
-                <li key={c}>{c}</li>
-              ))}
-            </ul>
-          </Card>
-
-          <Card className="integration-card">
-            <div className="flex-between flex-wrap">
-              <div className="flex-row">
-                <HardDrive size={19} className="text-positive" />
-                <div>
-                  <h2 className="card-title">{INTEGRATION_ARCHITECTURE_NOTES.storage.provider}</h2>
-                  <p className="card-subtitle">
-                    Folder: /{workspace.household.drive.rootFolderName} ·{' '}
-                    {firebaseEnv.driveClientConfigured
-                      ? 'OAuth Client ID configured'
-                      : 'Set VITE_GOOGLE_DRIVE_CLIENT_ID when ready'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex-row">
-                <Badge tone={workspace.household.drive.connected ? 'active' : 'neutral'}>
-                  {workspace.household.drive.connected ? 'Connected' : 'Disconnected'}
-                </Badge>
-                {canManageHousehold ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() =>
-                      updateHouseholdMeta({
-                        driveConnected: !workspace.household.drive.connected,
-                      })
-                    }
-                  >
-                    {workspace.household.drive.connected
-                      ? 'Simulate disconnect'
-                      : 'Simulate connect'}
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-            <ul className="integration-list">
-              {INTEGRATION_ARCHITECTURE_NOTES.storage.securityControls.map((c) => (
-                <li key={c}>{c}</li>
-              ))}
+              <li>Sign in safely with Google — Homefolio never stores a password.</li>
+              <li>Your household records stay private and synced automatically.</li>
             </ul>
           </Card>
         </div>
       ) : null}
 
       {/* TAB 4: Export & Backup */}
-      {activeTab === 'export' ? (
+      {currentTab === 'export' ? (
         <div className="stack-md">
-          <NoticeBanner tone="warn" title="Store exported files securely">
-            Downloaded JSON and CSV backups are unencrypted snapshots of your household
-            records. Save them only to encrypted storage or your private Google Drive
-            folder.
+          <NoticeBanner tone="warn" title="Keep exported files in a safe place">
+            Downloaded files contain readable copies of your household records. Store
+            them somewhere private and encrypted.
           </NoticeBanner>
 
           <div className="grid-2">
             <Card padded className="stack-md">
               <div>
-                <h2 className="card-title">Full household backup (JSON)</h2>
+                <h2 className="card-title">Full backup (JSON)</h2>
                 <p className="card-subtitle">
-                  Schema v1.0 including loans, balance history, policies, investments,
-                  valuation snapshots, document metadata, reminders, and contacts.
+                  A complete copy of your loans, history, insurance policies,
+                  investments, document details, reminders, and contacts.
                 </p>
               </div>
               <Button
                 variant="primary"
                 onClick={() => {
                   exportHouseholdJson(workspace);
-                  setExportStatus('JSON backup downloaded.');
+                  setExportStatus('Full backup downloaded.');
                 }}
               >
-                <Download size={15} /> Download JSON backup
+                <Download size={15} /> Download backup
               </Button>
             </Card>
 
@@ -564,50 +741,155 @@ export function SettingsView({
               <div>
                 <h2 className="card-title">Spreadsheet summary (CSV)</h2>
                 <p className="card-subtitle">
-                  Consolidated register of loans, insurance, and investments with
-                  spreadsheet formula-injection protection enabled.
+                  A summary of your loans, insurance policies, and investments ready to
+                  open in Excel or Google Sheets.
                 </p>
               </div>
               <Button
                 variant="secondary"
                 onClick={() => {
                   exportSummaryCsv(workspace);
-                  setExportStatus('CSV summary downloaded.');
+                  setExportStatus('Spreadsheet summary downloaded.');
                 }}
               >
-                <Download size={15} /> Download CSV summary
+                <Download size={15} /> Download spreadsheet
               </Button>
             </Card>
           </div>
 
           {exportStatus ? (
-            <div className="badge badge-active" style={{ alignSelf: 'flex-start', padding: '6px 10px' }}>
+            <div
+              className="badge badge-active"
+              style={{ alignSelf: 'flex-start', padding: '6px 10px' }}
+            >
               <Check size={14} /> {exportStatus}
             </div>
           ) : null}
         </div>
       ) : null}
 
-      {/* TAB 5: Account, PWA & Danger Zone */}
-      {activeTab === 'account' ? (
+      {/* TAB 5: Account & App */}
+      {currentTab === 'account' ? (
         <div className="stack-lg">
+          {isLiveFirestore && workspace.household.vault ? (
+            <Card>
+              <CardHeader
+                title="End-to-End Vault Encryption"
+                subtitle={`AES-256-GCM active since ${formatDate(workspace.household.vault.enabledAt)} · Key stays in memory only`}
+                action={<Badge tone="active">Encrypted</Badge>}
+              />
+              <div className="list-divider">
+                {vaultBannerMsg ? (
+                  <div style={{ padding: '12px 18px' }}>
+                    <NoticeBanner tone="info">{vaultBannerMsg}</NoticeBanner>
+                  </div>
+                ) : null}
+
+                <div className="settings-row">
+                  <div className="settings-row-main settings-row-body">
+                    <strong style={{ fontSize: '0.88rem' }}>Lock household vault</strong>
+                    <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                      Immediately wipes the decryption key and decrypted financial records
+                      from memory on this device.
+                    </div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="settings-row-action-single"
+                    onClick={lockVault}
+                  >
+                    <Lock size={14} /> Lock vault
+                  </Button>
+                </div>
+
+                {canManageHousehold ? (
+                  <div className="settings-row">
+                    <div className="settings-row-main settings-row-body">
+                      <strong style={{ fontSize: '0.88rem' }}>
+                        Change Vault Passphrase
+                      </strong>
+                      <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                        Re-wraps your household key under a new passphrase without
+                        re-encrypting every record.
+                      </div>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="settings-row-action-single"
+                      onClick={() => {
+                        setPassLocalError('');
+                        clearVaultError();
+                        setCurrPassInput('');
+                        setNextPassInput('');
+                        setConfirmNextPassInput('');
+                        setRotatePassModalOpen(true);
+                      }}
+                    >
+                      <KeyRound size={14} /> Change passphrase
+                    </Button>
+                  </div>
+                ) : null}
+
+                {unencryptedRecordCount > 0 && canWrite ? (
+                  <div className="settings-row">
+                    <div className="settings-row-main settings-row-body">
+                      <strong style={{ fontSize: '0.88rem' }}>
+                        Encrypt legacy records ({unencryptedRecordCount})
+                      </strong>
+                      <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                        Found {unencryptedRecordCount} older plaintext{' '}
+                        {unencryptedRecordCount === 1 ? 'record' : 'records'} created
+                        before E2EE was enabled.
+                      </div>
+                    </div>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      className="settings-row-action-single"
+                      disabled={vaultBusy}
+                      onClick={() => {
+                        void encryptLegacyRecords().then((count) => {
+                          if (count > 0) {
+                            setVaultBannerMsg(
+                              `Encrypted ${count} legacy ${count === 1 ? 'record' : 'records'} with AES-256-GCM.`
+                            );
+                          }
+                        });
+                      }}
+                    >
+                      <ShieldCheck size={14} />{' '}
+                      {vaultBusy ? 'Encrypting…' : 'Encrypt now'}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </Card>
+          ) : null}
+
           <Card padded className="stack-md">
-            <div className="flex-between flex-wrap">
-              <div className="flex-row">
-                <Smartphone size={20} className="text-positive" />
-                <div>
-                  <h2 className="card-title">Install Homefolio (PWA)</h2>
+            <div className="flex-between flex-wrap settings-card-split">
+              <div className="flex-row settings-row-main">
+                <Smartphone size={20} className="text-positive" style={{ flexShrink: 0 }} />
+                <div className="settings-row-body">
+                  <h2 className="card-title">Install Homefolio</h2>
                   <p className="card-subtitle">
                     {pwa.isInstalled
-                      ? 'Running as an installed standalone app.'
-                      : 'Install on desktop or mobile home screen for an app-like experience. Offline cache is restricted strictly to static app-shell assets.'}
+                      ? 'Installed on this device.'
+                      : 'Add Homefolio to your phone or desktop home screen for quick, app-like access.'}
                   </p>
                 </div>
               </div>
               {pwa.isInstalled ? (
                 <Badge tone="active">Installed</Badge>
               ) : pwa.canPromptInstall ? (
-                <Button variant="primary" size="sm" onClick={() => void pwa.promptInstall()}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="settings-row-action-single"
+                  onClick={() => void pwa.promptInstall()}
+                >
                   Install App
                 </Button>
               ) : (
@@ -618,48 +900,47 @@ export function SettingsView({
 
           <Card>
             <CardHeader
-              title="Preview & session controls"
-              subtitle="Test the first-time setup wizard, reset illustrative data, or sign out"
+              title="Account"
+              subtitle={
+                authUser
+                  ? `${currentMember.displayName} · ${authUser.email}`
+                  : currentMember.displayName
+              }
             />
             <div className="list-divider">
               <div className="settings-row">
-                <div>
-                  <strong style={{ fontSize: '0.88rem' }}>Create a fresh household profile</strong>
+                <div className="settings-row-main settings-row-body">
+                  <strong style={{ fontSize: '0.88rem' }}>Join another household</strong>
                   <div className="text-muted" style={{ fontSize: '0.78rem' }}>
-                    Walk through the 3-step onboarding &amp; family invite flow.
-                  </div>
-                </div>
-                <Button variant="secondary" size="sm" onClick={startOnboarding}>
-                  Open setup wizard
-                </Button>
-              </div>
-
-              <div className="settings-row">
-                <div>
-                  <strong style={{ fontSize: '0.88rem' }}>Restore illustrative sample data</strong>
-                  <div className="text-muted" style={{ fontSize: '0.78rem' }}>
-                    Reload the Mehta Household example dataset (PRD Appendix A).
+                    Have an invite code from a family member? Enter it to join their
+                    household.
                   </div>
                 </div>
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setResetConfirmOpen(true)}
+                  className="settings-row-action-single"
+                  onClick={() => {
+                    setJoinLocalError('');
+                    clearAuthError();
+                    setJoinModalOpen(true);
+                  }}
                 >
-                  <RefreshCw size={14} /> Reset sample data
+                  <KeyRound size={14} /> Enter invite code
                 </Button>
               </div>
 
               <div className="settings-row">
-                <div>
+                <div className="settings-row-main settings-row-body">
                   <strong style={{ fontSize: '0.88rem' }}>Sign out</strong>
                   <div className="text-muted" style={{ fontSize: '0.78rem' }}>
-                    Clears all in-memory state and reloads cleanly to the sign-in screen.
+                    Sign out of your Google account on this device.
                   </div>
                 </div>
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="settings-row-action-single"
                   onClick={() => setSignOutConfirmOpen(true)}
                 >
                   <LogOut size={14} /> Sign out
@@ -670,12 +951,12 @@ export function SettingsView({
 
           {canManageHousehold ? (
             <Card className="danger-card" padded>
-              <div className="flex-between flex-wrap">
-                <div>
+              <div className="flex-between flex-wrap settings-danger-row">
+                <div className="settings-row-main settings-row-body">
                   <h2 className="card-title text-danger">Danger zone</h2>
                   <p className="card-subtitle">
-                    Clear all loans, insurance policies, investments, documents, and
-                    reminders from this workspace while keeping members intact.
+                    Permanently delete all loans, insurance policies, investments,
+                    documents, reminders, and contacts from this household.
                   </p>
                 </div>
                 <Button
@@ -690,6 +971,7 @@ export function SettingsView({
           ) : null}
         </div>
       ) : null}
+      </div>
 
       {contactModalOpen ? (
         <ContactFormModal
@@ -702,22 +984,158 @@ export function SettingsView({
         />
       ) : null}
 
-      <ConfirmDialog
-        open={resetConfirmOpen}
-        onClose={() => setResetConfirmOpen(false)}
-        onConfirm={resetSampleData}
-        title="Restore sample household data?"
-        description="Any in-memory edits you made during this preview session will be replaced with the illustrative Mehta Household dataset."
-        confirmLabel="Restore sample data"
-        tone="primary"
-      />
+      <Modal
+        open={joinModalOpen}
+        onClose={() => {
+          setJoinLocalError('');
+          clearAuthError();
+          setJoinModalOpen(false);
+        }}
+        title="Join a family household"
+        subtitle={
+          authUser
+            ? `Enter the invite code shared with ${authUser.email}`
+            : 'Enter the invite code shared with you'
+        }
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setJoinModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="settings-join-form"
+              disabled={authBusy}
+            >
+              {authBusy ? 'Joining…' : 'Join household'}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="settings-join-form"
+          className="form-stack"
+          onSubmit={(e) => void handleJoinSubmit(e)}
+          noValidate
+        >
+          <TextField
+            id="settings-invite-code"
+            label="Invite code"
+            required
+            placeholder="HF-XXXX-XXXX"
+            value={inviteCode}
+            onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+            error={joinLocalError || authError || undefined}
+            autoFocus
+          />
+        </form>
+      </Modal>
+
+      <Modal
+        open={rotatePassModalOpen}
+        onClose={() => {
+          setPassLocalError('');
+          clearVaultError();
+          setRotatePassModalOpen(false);
+        }}
+        title="Change Household Vault Passphrase"
+        subtitle="Share the updated passphrase with family members who access this household."
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setRotatePassModalOpen(false)}
+              disabled={vaultBusy}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="settings-rotate-pass-form"
+              disabled={vaultBusy}
+            >
+              {vaultBusy ? 'Updating…' : 'Update passphrase'}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="settings-rotate-pass-form"
+          className="form-stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPassLocalError('');
+            clearVaultError();
+            if (!currPassInput) {
+              setPassLocalError('Enter your current vault passphrase.');
+              return;
+            }
+            const err = validateVaultPassphrase(nextPassInput);
+            if (err) {
+              setPassLocalError(err);
+              return;
+            }
+            if (nextPassInput !== confirmNextPassInput) {
+              setPassLocalError('New passphrases do not match.');
+              return;
+            }
+            void changeVaultPassphrase(currPassInput, nextPassInput).then((ok) => {
+              if (ok) {
+                setCurrPassInput('');
+                setNextPassInput('');
+                setConfirmNextPassInput('');
+                setRotatePassModalOpen(false);
+                setVaultBannerMsg('Household Vault Passphrase updated successfully.');
+              }
+            });
+          }}
+          noValidate
+        >
+          <input
+            type="text"
+            name="username"
+            autoComplete="username"
+            value={`homefolio-vault:${workspace.household.id}`}
+            readOnly
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+          />
+          <TextField
+            id="settings-curr-pass"
+            label="Current vault passphrase"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={currPassInput}
+            onChange={(e) => setCurrPassInput(e.target.value)}
+            disabled={vaultBusy}
+            autoFocus
+          />
+          <NewPassphraseFields
+            idPrefix="settings-rotate"
+            label="New vault passphrase"
+            confirmLabel="Confirm new passphrase"
+            value={nextPassInput}
+            onChange={setNextPassInput}
+            confirmValue={confirmNextPassInput}
+            onConfirmChange={setConfirmNextPassInput}
+            disabled={vaultBusy}
+            error={passLocalError || vaultError || undefined}
+          />
+        </form>
+      </Modal>
 
       <ConfirmDialog
         open={clearConfirmOpen}
         onClose={() => setClearConfirmOpen(false)}
         onConfirm={clearAllHouseholdRecords}
-        title="Clear all household financial records?"
-        description="This deletes all loans, insurance policies, investments, document links, reminders, and contacts from memory."
+        title="Clear all household records?"
+        description="This permanently removes all loans, insurance policies, investments, documents, reminders, and contacts from this household. Family members will remain attached."
         confirmLabel="Clear everything"
         requireTypedText={workspace.household.name}
       />
@@ -727,9 +1145,33 @@ export function SettingsView({
         onClose={() => setSignOutConfirmOpen(false)}
         onConfirm={signOut}
         title="Sign out of Homefolio?"
-        description="Signing out clears all client-side state and returns you to the sign-in screen."
+        description="You can sign back in anytime with your Google account."
         confirmLabel="Sign out"
         tone="primary"
+      />
+
+      <ConfirmDialog
+        open={Boolean(inviteToRevoke)}
+        onClose={() => setInviteToRevoke(null)}
+        onConfirm={() => {
+          if (inviteToRevoke) revokeInvite(inviteToRevoke.id);
+        }}
+        title={`Revoke invite for ${inviteToRevoke?.inviteeName ?? 'family member'}?`}
+        description={`Code ${inviteToRevoke?.inviteCode ?? ''} will stop working immediately. You can always create a new invite later.`}
+        confirmLabel="Revoke invite"
+        tone="danger"
+      />
+
+      <ConfirmDialog
+        open={Boolean(memberToRemove)}
+        onClose={() => setMemberToRemove(null)}
+        onConfirm={() => {
+          if (memberToRemove) removeMember(memberToRemove.uid);
+        }}
+        title={`Remove ${memberToRemove?.displayName ?? 'member'}?`}
+        description="They will no longer be able to view or edit records in this household, and their access to shared documents will be removed."
+        confirmLabel="Remove access"
+        tone="danger"
       />
     </div>
   );

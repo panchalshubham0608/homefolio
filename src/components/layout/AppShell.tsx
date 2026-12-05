@@ -241,7 +241,7 @@ export function AppShell({
           <button
             type="button"
             className={`nav-item ${route.page === 'settings' ? 'active' : ''}`.trim()}
-            onClick={() => onNavigate({ page: 'settings', tab: 'sharing' })}
+            onClick={() => onNavigate({ page: 'settings' })}
             aria-current={route.page === 'settings' ? 'page' : undefined}
           >
             <Settings size={18} aria-hidden="true" />
@@ -439,7 +439,7 @@ export function AppShell({
             <button
               type="button"
               className={`mobile-icon-btn ${route.page === 'settings' ? 'active' : ''}`.trim()}
-              onClick={() => onNavigate({ page: 'settings', tab: 'sharing' })}
+              onClick={() => onNavigate({ page: 'settings' })}
               aria-label="Settings"
             >
               <Settings size={19} />

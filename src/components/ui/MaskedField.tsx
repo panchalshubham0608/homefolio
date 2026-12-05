@@ -1,5 +1,5 @@
-import { useState, type MouseEvent } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { Check, Copy, Eye, EyeOff } from 'lucide-react';
 import { maskEmail, maskIdentifier, maskPhone } from '../../utils/mask';
 import './MaskedField.css';
 
@@ -17,6 +17,16 @@ export function MaskedField({
   allowReveal = true,
 }: MaskedFieldProps) {
   const [revealed, setRevealed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!value.trim()) {
     return <span className="text-muted">Not recorded</span>;
@@ -31,7 +41,29 @@ export function MaskedField({
 
   const toggle = (e: MouseEvent) => {
     e.stopPropagation();
-    setRevealed((prev) => !prev);
+    setRevealed((prev) => {
+      const next = !prev;
+      if (!next) setCopied(false);
+      return next;
+    });
+  };
+
+  const handleCopy = async (e: MouseEvent) => {
+    e.stopPropagation();
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(value.trim());
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1600);
+    } catch {
+      // Clipboard access denied or unavailable in current browser context
+    }
   };
 
   return (
@@ -46,6 +78,17 @@ export function MaskedField({
           title={revealed ? `Hide ${label}` : `Reveal ${label}`}
         >
           {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+        </button>
+      ) : null}
+      {allowReveal && revealed ? (
+        <button
+          type="button"
+          className={`masked-toggle ${copied ? 'is-copied' : ''}`.trim()}
+          onClick={handleCopy}
+          aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
+          title={copied ? 'Copied' : `Copy ${label}`}
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />}
         </button>
       ) : null}
     </span>

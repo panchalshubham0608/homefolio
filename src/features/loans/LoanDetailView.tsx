@@ -4,21 +4,27 @@ import {
   ArchiveRestore,
   ArrowLeft,
   Calendar,
+  Check,
   ChevronRight,
+  Copy,
   Edit3,
   Flag,
   FolderLock,
+  Landmark,
+  Percent,
   Plus,
   RefreshCw,
   Shield,
   Target,
   Trash2,
+  TrendingDown,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import {
   LOAN_EVENT_LABELS,
   LOAN_TYPE_LABELS,
   RATE_TYPE_LABELS,
+  REPAYMENT_DEBIT_MODE_LABELS,
 } from '../../data/labels';
 import type { AppRoute, Loan, LoanEventType } from '../../types/finance';
 import {
@@ -30,15 +36,29 @@ import {
   formatRelativeAge,
   formatTenure,
   isStaleDate,
+  parseISODate,
 } from '../../utils/format';
-import { Badge, OwnerChip } from '../../components/ui/Badge';
+import { Badge, MemberOwnersChip } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardHeader } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import {
+  InstitutionMark,
+  InstitutionPill,
+} from '../../components/ui/InstitutionBadge';
+import { resolveInstitutionBrand } from '../../components/ui/institutionPalette';
 import { MaskedField } from '../../components/ui/MaskedField';
 import { NoticeBanner } from '../../components/ui/NoticeBanner';
+import {
+  LOAN_VISUAL_META,
+  getNextEmiSchedule,
+  resolveLoanOwners,
+  resolveRepaymentAccountHolders,
+} from './loanVisuals';
+import { estimateCurrentLoanBalance } from '../../utils/loanEstimate';
 import { LoanEventModal } from './LoanEventModal';
 import { LoanFormDrawer } from './LoanFormDrawer';
+import { RepaymentAccountModal } from './RepaymentAccountModal';
 import './LoanDetailView.css';
 
 interface LoanDetailViewProps {
@@ -46,24 +66,64 @@ interface LoanDetailViewProps {
   onNavigate: (route: AppRoute) => void;
 }
 
+function monthsAhead(targetIso?: string, contractualIso?: string): number | null {
+  const t = parseISODate(targetIso);
+  const c = parseISODate(contractualIso);
+  if (!t || !c) return null;
+  return (c.getFullYear() - t.getFullYear()) * 12 + (c.getMonth() - t.getMonth());
+}
+
 export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
   const {
     workspace,
     canWrite,
-    getOwnerLabel,
     updateLoan,
     toggleArchiveLoan,
     deleteLoan,
   } = useHousehold();
 
   const [editOpen, setEditOpen] = useState(false);
+  const [repaymentModalOpen, setRepaymentModalOpen] = useState(false);
+  const [copiedIfsc, setCopiedIfsc] = useState(false);
   const [eventModalType, setEventModalType] = useState<LoanEventType | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const stale =
     loan.status === 'active' &&
     isStaleDate(loan.lastBalanceUpdateDate, workspace.household.settings.staleThresholdDays);
-  const owner = getOwnerLabel(loan.ownerLabelId);
+  const loanOwners = useMemo(
+    () => resolveLoanOwners(loan, workspace.members),
+    [loan, workspace.members]
+  );
+  const repaymentHolders = useMemo(
+    () => resolveRepaymentAccountHolders(loan.repaymentAccount, workspace.members),
+    [loan.repaymentAccount, workspace.members]
+  );
+  const repaymentBrand = useMemo(
+    () =>
+      loan.repaymentAccount
+        ? resolveInstitutionBrand(loan.repaymentAccount.bankName)
+        : null,
+    [loan.repaymentAccount]
+  );
+
+  const handleCopyIfsc = async () => {
+    const code = loan.repaymentAccount?.ifsc;
+    if (!code || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedIfsc(true);
+      window.setTimeout(() => setCopiedIfsc(false), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+  const visual = LOAN_VISUAL_META[loan.type];
+  const TypeIcon = visual.Icon;
+  const emiSchedule =
+    loan.status === 'active' && loan.emi > 0
+      ? getNextEmiSchedule(loan.dueDay)
+      : null;
 
   const events = useMemo(
     () =>
@@ -89,147 +149,307 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
     [workspace.documents, loan.id]
   );
 
-  const paidAmount = Math.max(0, loan.principalOriginal - loan.outstandingPrincipal);
+  const estimate = useMemo(
+    () => estimateCurrentLoanBalance(loan, events),
+    [loan, events]
+  );
+
+  const paidAmount = Math.max(0, loan.principalOriginal - estimate.estimatedPrincipal);
   const paidPct =
     loan.principalOriginal > 0
-      ? Math.min(100, (paidAmount / loan.principalOriginal) * 100)
+      ? Math.max(0, Math.min(100, (paidAmount / loan.principalOriginal) * 100))
       : 0;
+  const savedMonths = monthsAhead(loan.targetClosureDate, loan.contractualEndDate);
+
+  const ringRadius = 34;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference - (paidPct / 100) * ringCircumference;
 
   return (
-    <div className="stack-lg">
-      <button
-        type="button"
-        className="back-btn"
-        onClick={() => onNavigate({ page: 'loans' })}
-      >
-        <ArrowLeft size={16} /> Back to Loans
-      </button>
-
-      {/* Header */}
-      <div className="page-header">
-        <div className="stack-xs">
-          <div className="flex-row flex-wrap">
-            <Badge tone="neutral">{LOAN_TYPE_LABELS[loan.type]}</Badge>
-            <OwnerChip owner={owner} />
-            {loan.status === 'archived' ? (
-              <Badge tone="stale">Archived</Badge>
-            ) : loan.flaggedForReview ? (
-              <Badge tone="warn">Needs review</Badge>
-            ) : stale ? (
-              <Badge tone="stale">Stale data</Badge>
-            ) : (
-              <Badge tone="active">Active</Badge>
-            )}
-          </div>
-          <h1 className="page-title">{loan.name}</h1>
-          <div className="flex-row flex-wrap text-muted" style={{ fontSize: '0.84rem' }}>
-            <span>{loan.lender}</span>
-            <span>·</span>
-            <MaskedField value={loan.accountRef} label="loan account reference" />
-            {loan.assetAssociation ? (
-              <>
-                <span>·</span>
-                <span>{loan.assetAssociation}</span>
-              </>
-            ) : null}
-          </div>
-        </div>
+    <div className="loan-detail-page stack-lg">
+      <div className="loan-detail-topbar">
+        <button
+          type="button"
+          className="back-btn"
+          onClick={() => onNavigate({ page: 'loans' })}
+        >
+          <ArrowLeft size={16} /> Back to Loans
+        </button>
 
         {canWrite ? (
-          <div className="page-actions">
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => setEventModalType('balance_update')}
-            >
-              <RefreshCw size={14} /> Update balance
-            </Button>
-            <Button
-              variant="soft"
-              size="sm"
-              onClick={() => setEventModalType('prepayment')}
-            >
-              <Plus size={14} /> Log prepayment
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)}>
-              <Edit3 size={14} /> Edit
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
+          <div className="loan-topbar-actions">
+            <button
+              type="button"
+              className={`loan-topbar-pill ${loan.flaggedForReview ? 'is-flagged' : ''}`.trim()}
               onClick={() =>
                 updateLoan(loan.id, { flaggedForReview: !loan.flaggedForReview })
               }
             >
-              <Flag size={14} /> {loan.flaggedForReview ? 'Clear flag' : 'Flag review'}
-            </Button>
+              <Flag size={13} />
+              <span>{loan.flaggedForReview ? 'Flagged' : 'Flag review'}</span>
+            </button>
+            <button
+              type="button"
+              className="loan-topbar-pill"
+              onClick={() => setEditOpen(true)}
+            >
+              <Edit3 size={13} />
+              <span>Edit</span>
+            </button>
           </div>
         ) : null}
       </div>
 
-      <NoticeBanner tone="subtle">
-        Outstanding principal reflects your latest manual update (
-        <strong>{formatDate(loan.lastBalanceUpdateDate)}</strong> —{' '}
-        {loan.lastBalanceSource}). Homefolio does not auto-calculate balances from EMI and
-        tenure alone.
-      </NoticeBanner>
+      {/* Flagship Deep-Pine Loan Detail Hero */}
+      <section className="loan-detail-hero">
+        <div className="loan-detail-hero-head">
+          <div className="loan-detail-hero-id">
+            <span className="loan-detail-medallion" aria-hidden="true">
+              <TypeIcon size={21} />
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div className="loan-detail-hero-badges">
+                <span className="loan-hero-glass-chip">{LOAN_TYPE_LABELS[loan.type]}</span>
+                <MemberOwnersChip
+                  owners={loanOwners}
+                  allMembers={workspace.members}
+                />
+                {loan.status === 'archived' ? (
+                  <span className="loan-hero-glass-chip is-muted">Archived</span>
+                ) : loan.flaggedForReview ? (
+                  <span className="loan-hero-glass-chip is-warn">Needs review</span>
+                ) : stale ? (
+                  <span className="loan-hero-glass-chip is-warn">Stale data</span>
+                ) : (
+                  <span className="loan-hero-glass-chip is-mint">Active</span>
+                )}
+              </div>
+              <h1 className="loan-detail-title">{loan.name}</h1>
+              <div className="loan-detail-sub">
+                <InstitutionPill name={loan.lender} size="xs" />
+                <MaskedField value={loan.accountRef} label="loan account reference" />
+                {loan.assetAssociation ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{loan.assetAssociation}</span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="loan-detail-hero-main">
+          <div className="loan-detail-balance-block">
+            <div className="loan-detail-balance-label-row">
+              <span className="loan-detail-balance-label">
+                {estimate.isEstimated
+                  ? 'Estimated current principal'
+                  : 'Recorded outstanding principal'}
+              </span>
+              {estimate.isEstimated ? (
+                <span
+                  className="loan-est-pill"
+                  title={`Projected after ${estimate.emisElapsed} ${estimate.emisElapsed === 1 ? 'EMI' : 'EMIs'} since ${formatDate(estimate.anchorDate)}`}
+                >
+                  Est.
+                </span>
+              ) : null}
+            </div>
+            <div className="loan-detail-balance tabular-nums">
+              {formatINR(estimate.estimatedPrincipal)}
+            </div>
+            <div className="loan-detail-balance-sub tabular-nums">
+              <strong className="loan-detail-mint-text">
+                {formatINR(paidAmount, true)} repaid
+              </strong>{' '}
+              of {formatINR(loan.principalOriginal, true)} original ({formatPercent(paidPct, 1)})
+            </div>
+            <div className="loan-detail-verified-note tabular-nums">
+              {estimate.isEstimated ? (
+                <>
+                  Last verified <strong>{formatINR(estimate.anchorPrincipal, true)}</strong> on{' '}
+                  {formatDate(estimate.anchorDate)} · After {estimate.emisElapsed}{' '}
+                  {estimate.emisElapsed === 1 ? 'EMI' : 'EMIs'}
+                </>
+              ) : (
+                <>
+                  Last verified on {formatDate(estimate.anchorDate)} · {loan.lastBalanceSource}
+                </>
+              )}
+            </div>
+          </div>
+
+          <div
+            className="loan-detail-ring"
+            aria-label={`${formatPercent(paidPct, 0)} repaid`}
+          >
+            <svg viewBox="0 0 84 84" className="loan-detail-ring-svg" aria-hidden="true">
+              <circle className="loan-detail-ring-track" cx="42" cy="42" r={ringRadius} />
+              <circle
+                className="loan-detail-ring-progress"
+                cx="42"
+                cy="42"
+                r={ringRadius}
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+              />
+            </svg>
+            <div className="loan-detail-ring-text">
+              <span className="loan-detail-ring-pct tabular-nums">
+                {Math.round(paidPct)}%
+              </span>
+              <span className="loan-detail-ring-cap">paid</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Frosted Metrics Strip */}
+        <div className="loan-detail-dock">
+          <div className="loan-detail-dock-cell">
+            <span className="loan-detail-dock-label">Monthly EMI</span>
+            <span className="loan-detail-dock-val tabular-nums">
+              {formatINR(loan.emi)}
+            </span>
+            <span className="loan-detail-dock-sub">
+              Due {formatOrdinalDay(loan.dueDay)}
+              {emiSchedule ? ` · ${emiSchedule.countdownLabel}` : ''}
+            </span>
+          </div>
+          <div className="loan-detail-dock-cell">
+            <span className="loan-detail-dock-label">Interest rate</span>
+            <span className="loan-detail-dock-val tabular-nums">
+              {loan.interestRate}% p.a.
+            </span>
+            <span className="loan-detail-dock-sub">
+              {RATE_TYPE_LABELS[loan.rateType]} rate
+            </span>
+          </div>
+          <div className="loan-detail-dock-cell">
+            <span className="loan-detail-dock-label">Est. remaining</span>
+            <span className="loan-detail-dock-val tabular-nums">
+              {estimate.estimatedRemainingMonths > 0
+                ? formatTenure(estimate.estimatedRemainingMonths)
+                : '—'}
+            </span>
+            <span className="loan-detail-dock-sub">
+              Ends {formatMonthYear(loan.contractualEndDate)}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Crisp Paper Bento Quick Action Strip */}
+      {canWrite ? (
+        <section className="loan-action-strip" aria-label="Loan quick actions">
+          <button
+            type="button"
+            className="loan-action-tile is-balance"
+            onClick={() => setEventModalType('balance_update')}
+          >
+            <span className="loan-action-icon" aria-hidden="true">
+              <RefreshCw size={17} />
+            </span>
+            <span className="loan-action-copy">
+              <span className="loan-action-title">Update balance</span>
+              <span className="loan-action-sub">Sync statement principal</span>
+            </span>
+            <ChevronRight size={15} className="loan-action-chevron" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="loan-action-tile is-prepay"
+            onClick={() => setEventModalType('prepayment')}
+          >
+            <span className="loan-action-icon" aria-hidden="true">
+              <TrendingDown size={17} />
+            </span>
+            <span className="loan-action-copy">
+              <span className="loan-action-title">Prepayment</span>
+              <span className="loan-action-sub">Record extra paydown</span>
+            </span>
+            <ChevronRight size={15} className="loan-action-chevron" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="loan-action-tile is-rate"
+            onClick={() => setEventModalType('rate_revision')}
+          >
+            <span className="loan-action-icon" aria-hidden="true">
+              <Percent size={17} />
+            </span>
+            <span className="loan-action-copy">
+              <span className="loan-action-title">Rate change</span>
+              <span className="loan-action-sub">Log revised bank rate</span>
+            </span>
+            <ChevronRight size={15} className="loan-action-chevron" aria-hidden="true" />
+          </button>
+        </section>
+      ) : null}
+
+      {estimate.negativeAmortization ? (
+        <NoticeBanner tone="warn">
+          Monthly EMI ({formatINR(loan.emi)}) is at or below monthly interest at{' '}
+          {estimate.effectiveRate}% p.a., so automatic paydown is paused. Sync with your
+          bank statement via <strong>Update balance</strong>.
+        </NoticeBanner>
+      ) : estimate.isEstimated ? (
+        <NoticeBanner tone="subtle">
+          Current principal is estimated using reducing-balance math across{' '}
+          <strong>
+            {estimate.emisElapsed} {estimate.emisElapsed === 1 ? 'EMI' : 'EMIs'}
+          </strong>{' '}
+          (~{formatINR(estimate.estimatedPrincipalReduced, true)} principal reduced) since
+          your verified balance of <strong>{formatINR(estimate.anchorPrincipal)}</strong> on{' '}
+          <strong>{formatDate(estimate.anchorDate)}</strong>. Sync anytime via{' '}
+          <strong>Update balance</strong>.
+        </NoticeBanner>
+      ) : (
+        <NoticeBanner tone="subtle">
+          Outstanding principal reflects your verified update on{' '}
+          <strong>{formatDate(loan.lastBalanceUpdateDate)}</strong> ({loan.lastBalanceSource}
+          ). Future EMIs are estimated automatically between statement checks.
+        </NoticeBanner>
+      )}
 
       <div className="grid-detail">
-        {/* Left: Balance hero, details, and history timeline */}
+        {/* Left: Schedule Comparison, Account Meta & History Timeline */}
         <div className="stack-lg">
-          <Card padded className="loan-hero-card">
-            <div className="flex-between flex-wrap">
-              <div>
-                <div className="meta-item-label">Recorded outstanding principal</div>
-                <div className="loan-hero-balance">
-                  {formatINR(loan.outstandingPrincipal)}
-                </div>
-                <div className="text-muted" style={{ fontSize: '0.8rem', marginTop: 3 }}>
-                  {formatINR(paidAmount)} repaid of {formatINR(loan.principalOriginal)}{' '}
-                  original principal ({formatPercent(paidPct, 1)})
-                </div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <div className="meta-item-label">Monthly EMI</div>
-                <div style={{ fontSize: '1.35rem', fontWeight: 700 }} className="tabular-nums">
-                  {formatINR(loan.emi)}
-                </div>
-                <div className="text-muted" style={{ fontSize: '0.78rem' }}>
-                  Due {formatOrdinalDay(loan.dueDay)} of each month
-                </div>
-              </div>
-            </div>
-
-            <div className="progress-track" aria-label={`Repaid ${formatPercent(paidPct, 0)}`}>
-              <div className="progress-fill" style={{ width: `${paidPct}%` }} />
-            </div>
-
-            {/* Distinct comparison: Contractual end vs Household target closure goal */}
+          <Card padded className="loan-detail-info-card">
             <div className="loan-dates-compare">
               <div className="date-box">
                 <span className="date-box-label">
-                  <Calendar size={13} /> Contractual end date (Lender)
+                  <Calendar size={13} /> Contractual end (Lender)
                 </span>
                 <div className="date-box-value">
                   {formatDate(loan.contractualEndDate)}
                 </div>
-                <div className="text-muted" style={{ fontSize: '0.74rem' }}>
-                  Est. remaining: {formatTenure(loan.remainingTenureMonths)}
+                <div className="date-box-sub">
+                  Est. remaining: {formatTenure(estimate.estimatedRemainingMonths)}
                 </div>
               </div>
 
               <div className="date-box goal">
-                <span className="date-box-label">
-                  <Target size={13} /> Target closure goal (Household)
-                </span>
+                <div className="date-box-top">
+                  <span className="date-box-label">
+                    <Target size={13} /> Target closure goal
+                  </span>
+                  {savedMonths !== null && savedMonths > 0 ? (
+                    <span className="date-box-ahead-pill">
+                      {formatTenure(savedMonths)} ahead
+                    </span>
+                  ) : null}
+                </div>
                 <div className="date-box-value">
                   {loan.targetClosureDate
                     ? formatMonthYear(loan.targetClosureDate)
                     : 'Not set'}
                 </div>
-                <div className="text-muted" style={{ fontSize: '0.74rem' }}>
+                <div className="date-box-sub">
                   {loan.targetClosureDate
-                    ? 'Personal goal · distinct from bank schedule'
+                    ? 'Household goal · distinct from bank schedule'
                     : 'Set an optional early payoff goal via Edit'}
                 </div>
               </div>
@@ -237,20 +457,8 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
 
             <div className="meta-grid">
               <div>
-                <div className="meta-item-label">Interest rate</div>
-                <div className="meta-item-value tabular-nums">
-                  {loan.interestRate}% p.a. ({RATE_TYPE_LABELS[loan.rateType]})
-                </div>
-              </div>
-              <div>
                 <div className="meta-item-label">Start date</div>
                 <div className="meta-item-value">{formatDate(loan.startDate)}</div>
-              </div>
-              <div>
-                <div className="meta-item-label">Repayment account</div>
-                <div className="meta-item-value">
-                  {loan.repaymentAccountNickname || 'Not recorded'}
-                </div>
               </div>
               <div>
                 <div className="meta-item-label">Last balance check</div>
@@ -261,10 +469,30 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                   </span>
                 </div>
               </div>
+              <div>
+                <div className="meta-item-label">
+                  {loanOwners.length > 1 ? 'Loan co-owners' : 'Loan owner'}
+                </div>
+                <div className="meta-item-value">
+                  <div className="flex-row flex-wrap" style={{ gap: 6, marginTop: 2 }}>
+                    {loanOwners.length > 0 ? (
+                      loanOwners.map((member) => (
+                        <MemberOwnersChip
+                          key={member.uid}
+                          owners={[member]}
+                          allMembers={workspace.members}
+                        />
+                      ))
+                    ) : (
+                      <span className="text-muted">Unassigned</span>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {loan.notes ? (
-              <div style={{ paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
+              <div className="loan-detail-notes-box">
                 <div className="meta-item-label">Notes</div>
                 <p className="text-secondary" style={{ fontSize: '0.87rem', whiteSpace: 'pre-line' }}>
                   {loan.notes}
@@ -273,22 +501,182 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
             ) : null}
           </Card>
 
+          {/* Dedicated Repayment Account Card */}
+          <Card>
+            <CardHeader
+              title="Repayment account"
+              action={
+                canWrite && (loan.repaymentAccount || loan.repaymentAccountNickname) ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setRepaymentModalOpen(true)}
+                  >
+                    <Edit3 size={13} /> Edit
+                  </Button>
+                ) : undefined
+              }
+            />
+            <div className="card-pad">
+              {loan.repaymentAccount && repaymentBrand ? (
+                <div
+                  className="loan-repay-bankcard"
+                  style={{
+                    background: `linear-gradient(135deg, ${repaymentBrand.softBg} 0%, #ffffff 74%)`,
+                    borderColor: repaymentBrand.borderColor,
+                  }}
+                >
+                  {/* Row 1: Bank Identity + Debit Mode Pill */}
+                  <div className="loan-repay-bankcard-top">
+                    <div className="loan-repay-bank-id">
+                      <InstitutionMark
+                        name={loan.repaymentAccount.bankName}
+                        size="lg"
+                      />
+                      <div className="loan-repay-bank-text">
+                        <div className="loan-repay-bank-name">
+                          {loan.repaymentAccount.bankName}
+                        </div>
+                        <div className="loan-repay-bank-sub">
+                          {loan.repaymentAccount.accountType
+                            ? `${loan.repaymentAccount.accountType} account`
+                            : 'Linked bank account'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`loan-repay-mode-pill ${
+                        loan.repaymentAccount.debitMode === 'manual'
+                          ? 'is-manual'
+                          : 'is-auto'
+                      }`.trim()}
+                    >
+                      <span className="loan-repay-mode-dot" aria-hidden="true" />
+                      {REPAYMENT_DEBIT_MODE_LABELS[loan.repaymentAccount.debitMode]}
+                    </span>
+                  </div>
+
+                  {/* Row 2: Account Number, IFSC & Account Holder(s) */}
+                  <div className="loan-repay-meta-strip">
+                    <div className="loan-repay-meta-item">
+                      <span className="loan-repay-micro-label">Account number</span>
+                      <div className="loan-repay-meta-val">
+                        <MaskedField
+                          value={loan.repaymentAccount.accountNumber}
+                          label="repayment account number"
+                        />
+                      </div>
+                    </div>
+
+                    {loan.repaymentAccount.ifsc ? (
+                      <div className="loan-repay-meta-item">
+                        <span className="loan-repay-micro-label">IFSC code</span>
+                        <div className="loan-repay-meta-val flex-row" style={{ gap: 6 }}>
+                          <span className="mono loan-repay-ifsc">
+                            {loan.repaymentAccount.ifsc}
+                          </span>
+                          <button
+                            type="button"
+                            className={`loan-repay-copy-btn ${
+                              copiedIfsc ? 'is-copied' : ''
+                            }`.trim()}
+                            onClick={() => void handleCopyIfsc()}
+                            aria-label={copiedIfsc ? 'Copied IFSC code' : 'Copy IFSC code'}
+                          >
+                            {copiedIfsc ? <Check size={12} /> : <Copy size={12} />}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="loan-repay-meta-item">
+                      <span className="loan-repay-micro-label">
+                        {repaymentHolders.length > 1 ? 'Joint holders' : 'Account holder'}
+                      </span>
+                      <div className="loan-repay-meta-val">
+                        {repaymentHolders.length > 0 ? (
+                          <MemberOwnersChip
+                            owners={repaymentHolders}
+                            allMembers={workspace.members}
+                          />
+                        ) : (
+                          <span className="text-muted">Not assigned</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 4: Contextual Monthly Funding Cue */}
+                  {loan.status === 'active' && loan.emi > 0 ? (
+                    <div className="loan-repay-funding-cue tabular-nums">
+                      {loan.repaymentAccount.debitMode === 'manual' ? (
+                        <>
+                          Transfer <strong>{formatINR(loan.emi)}</strong> by the{' '}
+                          <strong>{formatOrdinalDay(loan.dueDay)}</strong> of every month
+                        </>
+                      ) : (
+                        <>
+                          Keep <strong>{formatINR(loan.emi)}</strong> funded by the{' '}
+                          <strong>{formatOrdinalDay(loan.dueDay)}</strong> of every month
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : loan.repaymentAccountNickname ? (
+                <div className="loan-repay-legacy">
+                  <div className="loan-repay-legacy-text">
+                    <strong>{loan.repaymentAccountNickname}</strong>
+                    <span className="text-muted" style={{ fontSize: '0.78rem' }}>
+                      Add bank emblem, account number, IFSC, and debit mode for complete
+                      family reference.
+                    </span>
+                  </div>
+                  {canWrite ? (
+                    <Button
+                      variant="soft"
+                      size="sm"
+                      onClick={() => setRepaymentModalOpen(true)}
+                    >
+                      Add full details
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="loan-repay-empty">
+                  <span className="loan-repay-empty-icon" aria-hidden="true">
+                    <Landmark size={18} />
+                  </span>
+                  <div className="loan-repay-empty-copy">
+                    <strong className="loan-repay-empty-title">
+                      No repayment account added
+                    </strong>
+                    <p className="loan-repay-empty-desc">
+                      Record which bank account handles monthly EMI debits so family
+                      members always know which account to keep funded.
+                    </p>
+                  </div>
+                  {canWrite ? (
+                    <Button
+                      variant="soft"
+                      size="sm"
+                      className="loan-repay-empty-btn"
+                      onClick={() => setRepaymentModalOpen(true)}
+                    >
+                      <Plus size={14} /> Add account
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </Card>
+
           {/* Balance & Prepayment History */}
           <Card>
             <CardHeader
               title={`Balance & prepayment history (${events.length})`}
               subtitle="Historical snapshots are preserved — never silently overwritten"
-              action={
-                canWrite ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setEventModalType('rate_revision')}
-                  >
-                    Log rate change
-                  </Button>
-                ) : undefined
-              }
             />
             <div className="card-pad">
               {events.length === 0 ? (
@@ -303,45 +691,47 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                         className={`loan-timeline-dot ${evt.eventType}`}
                         aria-hidden="true"
                       />
-                      <div className="flex-between flex-wrap" style={{ gap: 6 }}>
-                        <div className="flex-row flex-wrap">
-                          <Badge
-                            tone={
-                              evt.eventType === 'prepayment'
-                                ? 'goal'
-                                : evt.eventType === 'rate_revision'
-                                  ? 'warn'
-                                  : 'neutral'
-                            }
-                          >
-                            {LOAN_EVENT_LABELS[evt.eventType]}
-                          </Badge>
-                          <strong style={{ fontSize: '0.88rem' }} className="tabular-nums">
-                            Balance: {formatINR(evt.principalAfter)}
-                          </strong>
-                          {evt.amount > 0 ? (
-                            <span className="text-positive tabular-nums" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                              Paid {formatINR(evt.amount)}
-                            </span>
-                          ) : null}
-                          {evt.interestRateAfter !== undefined ? (
-                            <span className="text-warn tabular-nums" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                              Rate → {evt.interestRateAfter}%
-                            </span>
-                          ) : null}
+                      <div className="loan-timeline-card">
+                        <div className="flex-between flex-wrap" style={{ gap: 6 }}>
+                          <div className="flex-row flex-wrap">
+                            <Badge
+                              tone={
+                                evt.eventType === 'prepayment'
+                                  ? 'goal'
+                                  : evt.eventType === 'rate_revision'
+                                    ? 'warn'
+                                    : 'neutral'
+                              }
+                            >
+                              {LOAN_EVENT_LABELS[evt.eventType]}
+                            </Badge>
+                            <strong style={{ fontSize: '0.88rem' }} className="tabular-nums">
+                              Balance: {formatINR(evt.principalAfter)}
+                            </strong>
+                            {evt.amount > 0 ? (
+                              <span className="loan-event-paid-pill tabular-nums">
+                                Paid {formatINR(evt.amount)}
+                              </span>
+                            ) : null}
+                            {evt.interestRateAfter !== undefined ? (
+                              <span className="loan-event-rate-pill tabular-nums">
+                                Rate → {evt.interestRateAfter}%
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="text-muted" style={{ fontSize: '0.75rem' }}>
+                            {formatDate(evt.date)}
+                          </span>
                         </div>
-                        <span className="text-muted" style={{ fontSize: '0.76rem' }}>
-                          {formatDate(evt.date)}
-                        </span>
+                        <div className="text-muted" style={{ fontSize: '0.77rem', marginTop: 5 }}>
+                          Source: {evt.source} · Recorded by {evt.createdBy}
+                        </div>
+                        {evt.notes ? (
+                          <p className="text-secondary" style={{ fontSize: '0.82rem', marginTop: 4 }}>
+                            {evt.notes}
+                          </p>
+                        ) : null}
                       </div>
-                      <div className="text-muted" style={{ fontSize: '0.78rem', marginTop: 3 }}>
-                        Source: {evt.source} · Recorded by {evt.createdBy}
-                      </div>
-                      {evt.notes ? (
-                        <p className="text-secondary" style={{ fontSize: '0.82rem', marginTop: 3 }}>
-                          {evt.notes}
-                        </p>
-                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -371,9 +761,11 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                     onClick={() => onNavigate({ page: 'insurance', id: pol.id })}
                   >
                     <div className="flex-row" style={{ minWidth: 0 }}>
-                      <Shield size={16} className="text-positive" style={{ flexShrink: 0 }} />
+                      <span className="linked-record-icon is-brand" aria-hidden="true">
+                        <Shield size={16} />
+                      </span>
                       <div style={{ minWidth: 0 }}>
-                        <div className="truncate" style={{ fontWeight: 600, fontSize: '0.86rem' }}>
+                        <div className="truncate" style={{ fontWeight: 650, fontSize: '0.86rem' }}>
                           {pol.policyName}
                         </div>
                         <div className="text-muted" style={{ fontSize: '0.75rem' }}>
@@ -382,7 +774,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                         </div>
                       </div>
                     </div>
-                    <ChevronRight size={15} className="text-muted" />
+                    <ChevronRight size={15} className="text-muted" style={{ flexShrink: 0 }} />
                   </button>
                 ))
               )}
@@ -395,7 +787,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
               subtitle="Sanction letters, statements & schedules"
               action={
                 <Button
-                  variant="ghost"
+                  variant="soft"
                   size="sm"
                   onClick={() => onNavigate({ page: 'documents' })}
                 >
@@ -417,9 +809,11 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                     onClick={() => onNavigate({ page: 'documents' })}
                   >
                     <div className="flex-row" style={{ minWidth: 0 }}>
-                      <FolderLock size={16} className="text-muted" style={{ flexShrink: 0 }} />
+                      <span className="linked-record-icon" aria-hidden="true">
+                        <FolderLock size={16} />
+                      </span>
                       <div style={{ minWidth: 0 }}>
-                        <div className="truncate" style={{ fontWeight: 550, fontSize: '0.85rem' }}>
+                        <div className="truncate" style={{ fontWeight: 600, fontSize: '0.85rem' }}>
                           {doc.title}
                         </div>
                         <div className="text-muted truncate" style={{ fontSize: '0.74rem' }}>
@@ -427,7 +821,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                         </div>
                       </div>
                     </div>
-                    <ChevronRight size={15} className="text-muted" />
+                    <ChevronRight size={15} className="text-muted" style={{ flexShrink: 0 }} />
                   </button>
                 ))
               )}
@@ -478,6 +872,14 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
           open={editOpen}
           onClose={() => setEditOpen(false)}
           editingLoan={loan}
+        />
+      ) : null}
+
+      {repaymentModalOpen ? (
+        <RepaymentAccountModal
+          open={repaymentModalOpen}
+          onClose={() => setRepaymentModalOpen(false)}
+          loan={loan}
         />
       ) : null}
 

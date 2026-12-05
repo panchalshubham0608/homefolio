@@ -1,54 +1,74 @@
 :root {
-  /* Surface & Canvas — Warm stone paper + crisp elevated white */
-  --bg-canvas: #f6f5f0;
+  /* Surface & Canvas — Crisp Paper Bento: Cool airy gray + pure white cards */
+  --bg-canvas: #f3f5f7;
   --bg-surface: #ffffff;
-  --bg-subtle: #f0eee7;
-  --bg-hover: #eae7de;
-  --bg-sidebar: #fcfbf8;
-  --bg-glass: rgba(252, 251, 248, 0.88);
+  --bg-subtle: #edf1f5;
+  --bg-hover: #e5eaf0;
+  --bg-sidebar: #fbfcfd;
+  --bg-tint: #f8fafc;
+  --bg-glass: rgba(251, 252, 253, 0.9);
 
-  /* Ink / Typography */
-  --ink-primary: #141c19;
-  --ink-secondary: #4e5a56;
-  --ink-muted: #6e7a75;
+  /* Ink / Typography — Crisp Charcoal */
+  --ink-primary: #111827;
+  --ink-secondary: #4b5563;
+  --ink-muted: #6b7280;
   --ink-inverse: #ffffff;
 
-  /* Borders */
-  --border-subtle: #e6e3da;
-  --border-strong: #d2cec2;
-  --border-focus: #0f5c4d;
+  /* Borders — Clean Hairline */
+  --border-subtle: #e5e7eb;
+  --border-strong: #d1d5db;
+  --border-focus: #0d9488;
 
-  /* Brand — Calm Deep Pine / Emerald */
-  --brand: #0f5c4d;
-  --brand-hover: #0a463a;
-  --brand-soft: #e6f2ef;
-  --brand-border: #b6d8cf;
-  --brand-ink: #0a463a;
+  /* Brand — Vibrant Modern Teal */
+  --brand: #0d9488;
+  --brand-hover: #0f766e;
+  --brand-soft: #f0fdfa;
+  --brand-soft-hover: #ccfbf1;
+  --brand-border: #99f6e4;
+  --brand-ink: #0f766e;
+  --brand-focus-ring: rgba(13, 148, 136, 0.16);
+
+  /* Pure White Crisp Paper Bento Hero Tokens */
+  --hero-bg: linear-gradient(180deg, #ffffff 0%, #fcfdfe 100%);
+  --hero-border: #e2e8f0;
+  --hero-surface: #f6f8fa;
+  --hero-surface-hover: #eef2f6;
+  --hero-ink: #111827;
+  --hero-ink-sec: #4b5563;
+  --hero-ink-muted: #6b7280;
+  --hero-glow-a: rgba(13, 148, 136, 0.08);
+  --hero-glow-b: rgba(59, 130, 246, 0.06);
+  --accent-ring: #0d9488;
+  --accent-ring-track: #e5e7eb;
+  --accent-mint: #0d9488;
+  --accent-gold: #d97706;
+  --accent-gold-soft: #fff7ed;
+  --accent-gold-ink: #c2410c;
 
   /* Semantic Status Colors */
-  --status-active-bg: #e6f2ef;
-  --status-active-ink: #0d5244;
-  --status-active-border: #bddcd4;
+  --status-active-bg: #f0fdfa;
+  --status-active-ink: #0f766e;
+  --status-active-border: #99f6e4;
 
-  --status-warn-bg: #fef4e2;
-  --status-warn-ink: #8a4f04;
-  --status-warn-border: #f2d49b;
+  --status-warn-bg: #fff7ed;
+  --status-warn-ink: #c2410c;
+  --status-warn-border: #fed7aa;
 
-  --status-danger-bg: #fdeceb;
-  --status-danger-ink: #9b2626;
-  --status-danger-border: #f1c0bd;
+  --status-danger-bg: #fef2f2;
+  --status-danger-ink: #b91c1c;
+  --status-danger-border: #fecaca;
 
-  --status-stale-bg: #eef0f5;
-  --status-stale-ink: #434e62;
-  --status-stale-border: #cfd5e2;
+  --status-stale-bg: #f3f4f6;
+  --status-stale-ink: #4b5563;
+  --status-stale-border: #d1d5db;
 
-  --status-goal-bg: #e7f2f8;
-  --status-goal-ink: #165270;
-  --status-goal-border: #b8d7e6;
+  --status-goal-bg: #eff6ff;
+  --status-goal-ink: #1d4ed8;
+  --status-goal-border: #bfdbfe;
 
-  --status-employer-bg: #edf1f4;
-  --status-employer-ink: #334a58;
-  --status-employer-border: #c9d4dc;
+  --status-employer-bg: #f1f5f9;
+  --status-employer-ink: #334155;
+  --status-employer-border: #cbd5e1;
 
   /* Typography */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
@@ -63,11 +83,12 @@
   --radius-xl: 20px;
   --radius-pill: 999px;
 
-  /* Shadows */
-  --shadow-xs: 0 1px 2px rgba(20, 28, 25, 0.04);
-  --shadow-sm: 0 1px 3px rgba(20, 28, 25, 0.05), 0 1px 2px rgba(20, 28, 25, 0.03);
-  --shadow-md: 0 8px 24px rgba(20, 28, 25, 0.08), 0 2px 6px rgba(20, 28, 25, 0.04);
-  --shadow-lg: 0 20px 50px rgba(20, 28, 25, 0.16), 0 4px 12px rgba(20, 28, 25, 0.06);
+  /* Shadows — Subtle Crisp Paper Elevation */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.025);
+  --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.075), 0 2px 6px rgba(15, 23, 42, 0.03);
+  --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.14), 0 4px 12px rgba(15, 23, 42, 0.05);
+  --shadow-hero: 0 10px 28px -12px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
 
   /* Layout metrics */
   --sidebar-width: 256px;

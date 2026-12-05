@@ -13,12 +13,18 @@
   right: 0;
   bottom: 0;
   width: min(560px, 100vw);
+  max-width: 100vw;
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
   z-index: var(--z-drawer);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   animation: slideInRight 220ms var(--ease-out);
+}
+
+.drawer-panel-wide {
+  width: min(940px, 100vw);
 }
 
 .drawer-handle {
@@ -38,6 +44,7 @@
 .drawer-title {
   font-size: 1.12rem;
   font-weight: 700;
+  line-height: 1.25;
 }
 
 .drawer-subtitle {
@@ -46,10 +53,78 @@
   margin-top: 2px;
 }
 
+.drawer-header-extra {
+  padding: 12px 22px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+/* Crisp Paper Bento Hero Chrome Variant (for modern multi-step flows) */
+.drawer-hero-chrome .drawer-header {
+  background: var(--hero-bg);
+  border-bottom-color: var(--border-subtle);
+  color: var(--hero-ink);
+}
+
+.drawer-hero-chrome .drawer-title {
+  color: var(--hero-ink);
+}
+
+.drawer-hero-chrome .drawer-subtitle {
+  color: var(--hero-ink-muted);
+}
+
+.drawer-hero-chrome .drawer-header .btn-ghost {
+  color: var(--hero-ink-sec);
+}
+
+.drawer-hero-chrome .drawer-header .btn-ghost:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.drawer-hero-chrome .drawer-header-extra {
+  background: var(--bg-tint);
+  border-bottom-color: var(--border-subtle);
+}
+
+@media (max-width: 680px) {
+  .drawer-hero-chrome.drawer-panel-wide {
+    background: var(--bg-surface);
+  }
+  .drawer-hero-chrome.drawer-panel-wide .drawer-body-flush {
+    background: var(--bg-surface);
+  }
+}
+
 .drawer-body {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 20px 22px;
+}
+
+.drawer-body-flush {
+  padding: 0;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 860px) {
+  .drawer-body-flush {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
 }
 
 .drawer-footer {
@@ -59,11 +134,12 @@
   gap: 10px;
   padding: 14px 22px;
   border-top: 1px solid var(--border-subtle);
-  background: #faf9f5;
+  background: var(--bg-sidebar);
   flex-shrink: 0;
 }
 
 @media (max-width: 680px) {
+  /* Standard bottom sheet drawer */
   .drawer-panel {
     top: auto;
     left: 0;
@@ -75,6 +151,43 @@
     border-top-right-radius: var(--radius-xl);
     animation: slideInUp 220ms var(--ease-out);
   }
+
+  /* Wide multi-step flows become full-screen native PWA screens on mobile */
+  .drawer-panel-wide {
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding-top: var(--safe-top);
+  }
+
+  .drawer-panel-wide .drawer-handle {
+    display: none;
+  }
+
+  .drawer-panel-wide .drawer-subtitle {
+    display: none;
+  }
+
+  .drawer-panel-wide .drawer-header {
+    padding: 10px 14px;
+    align-items: center;
+  }
+
+  .drawer-panel-wide .drawer-title {
+    font-size: 1.02rem;
+  }
+
+  .drawer-panel-wide .drawer-header-extra {
+    padding: 8px 14px 10px;
+  }
+
   .drawer-handle {
     display: block;
     width: 38px;
@@ -84,13 +197,25 @@
     margin: 9px auto 2px;
     flex-shrink: 0;
   }
+
   .drawer-header {
     padding: 12px 16px 14px;
   }
+
+  .drawer-header-extra {
+    padding: 10px 14px 12px;
+  }
+
   .drawer-body {
     padding: 16px;
   }
+
+  .drawer-body-flush {
+    padding: 0;
+    flex: 1 1 0%;
+  }
+
   .drawer-footer {
-    padding: 12px 16px calc(12px + var(--safe-bottom));
+    padding: 10px 14px calc(10px + var(--safe-bottom));
   }
 }

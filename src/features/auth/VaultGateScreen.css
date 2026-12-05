@@ -1,0 +1,218 @@
+/* Zero-Knowledge Household Vault Setup & Unlock Screen — Crisp Paper Bento */
+
+.vault-gate-page {
+  min-height: 100dvh;
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
+.vault-gate-top {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 18px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vault-gate-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 750;
+  font-size: 1rem;
+  color: var(--ink-primary);
+  letter-spacing: -0.02em;
+}
+
+.vault-gate-brand img {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.vault-gate-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vault-household-select {
+  height: 34px;
+  max-width: 180px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.vault-gate-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px 40px;
+}
+
+.vault-gate-card {
+  width: min(460px, 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  animation: popIn 180ms var(--ease-out);
+}
+
+.vault-gate-body {
+  padding: 28px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.vault-gate-center {
+  align-items: center;
+  text-align: center;
+  padding: 36px 26px;
+}
+
+.vault-gate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vault-icon-medallion {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  color: var(--brand);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vault-gate-title {
+  font-size: 1.38rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--ink-primary);
+}
+
+.vault-gate-desc {
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+  margin-top: 6px;
+  line-height: 1.55;
+}
+
+.vault-pass-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.vault-pass-input {
+  padding-right: 42px;
+}
+
+.vault-eye-btn {
+  position: absolute;
+  right: 6px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vault-eye-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.vault-recovery-box {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-tint);
+  border: 1px solid var(--brand-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vault-recovery-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--brand-ink);
+}
+
+.vault-recovery-code {
+  font-family: var(--font-mono);
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+  user-select: all;
+}
+
+.vault-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vault-gate-switch {
+  text-align: center;
+  font-size: 0.81rem;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.vault-gate-switch button {
+  border: none;
+  background: transparent;
+  color: var(--brand);
+  font-weight: 650;
+  padding: 6px 4px 0;
+}
+
+.vault-gate-switch button:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 540px) {
+  .vault-gate-top {
+    padding: 14px 16px;
+  }
+
+  .vault-gate-body {
+    padding: 22px 18px;
+  }
+}

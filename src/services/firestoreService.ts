@@ -18,11 +18,13 @@ import {
 } from 'firebase/firestore';
 import type {
   EmergencyContact,
+  EncryptedEnvelope,
   Household,
   HouseholdDocument,
   HouseholdInvite,
   HouseholdMember,
   HouseholdSettings,
+  HouseholdVaultMeta,
   HouseholdWorkspaceState,
   InsurancePolicy,
   Investment,
@@ -36,6 +38,11 @@ import type {
 import { todayISO } from '../utils/format';
 import { generateSecureId } from '../utils/validation';
 import { getFirebaseServices } from './firebase';
+import {
+  decryptPayload,
+  encryptPayload,
+  isEncryptedEnvelope,
+} from './vaultCrypto';
 
 export interface UserProfileDoc {
   uid: string;
@@ -45,6 +52,10 @@ export interface UserProfileDoc {
   householdIds: string[];
 }
 
+type StoredHouseholdSettings = HouseholdSettings & {
+  emergencyWhatToDoFirstEncrypted?: EncryptedEnvelope;
+};
+
 interface HouseholdFirestoreDoc {
   id: string;
   name: string;
@@ -53,12 +64,124 @@ interface HouseholdFirestoreDoc {
   createdBy: string;
   isSampleData: boolean;
   drive: Household['drive'];
-  settings: HouseholdSettings;
+  settings: StoredHouseholdSettings;
+  vault?: HouseholdVaultMeta;
   ownerLabels: OwnerLabel[];
   memberUids: string[];
   ownerUids: string[];
   writerUids: string[];
   lastClaimedInviteCode?: string;
+}
+
+const ENCRYPTED_COLLECTIONS = [
+  'loans',
+  'loanEvents',
+  'policies',
+  'investments',
+  'investmentSnapshots',
+  'documents',
+  'reminders',
+  'contacts',
+] as const;
+
+type EncryptedCollectionName = (typeof ENCRYPTED_COLLECTIONS)[number];
+
+async function prepareSettingsForFirestore(
+  householdId: string,
+  settings: HouseholdSettings,
+  dek: CryptoKey | null
+): Promise<StoredHouseholdSettings> {
+  if (!dek) {
+    return { ...settings };
+  }
+  const encryptedNote = await encryptPayload(
+    dek,
+    { text: settings.emergencyWhatToDoFirst },
+    householdId,
+    'householdSettings',
+    'emergencyWhatToDoFirst'
+  );
+  return {
+    ...settings,
+    emergencyWhatToDoFirst: '',
+    emergencyWhatToDoFirstEncrypted: encryptedNote,
+  };
+}
+
+export async function decryptHouseholdSettings(
+  householdId: string,
+  stored: StoredHouseholdSettings,
+  dek: CryptoKey | null
+): Promise<HouseholdSettings> {
+  const { emergencyWhatToDoFirstEncrypted, ...plain } = stored;
+  if (dek && isEncryptedEnvelope(emergencyWhatToDoFirstEncrypted)) {
+    try {
+      const decoded = await decryptPayload<{ text?: string }>(
+        dek,
+        emergencyWhatToDoFirstEncrypted,
+        householdId,
+        'householdSettings',
+        'emergencyWhatToDoFirst'
+      );
+      return {
+        ...plain,
+        emergencyWhatToDoFirst: typeof decoded.text === 'string' ? decoded.text : '',
+      };
+    } catch {
+      return plain;
+    }
+  }
+  return plain;
+}
+
+async function encodeRecordForFirestore<T extends { id: string }>(
+  householdId: string,
+  collectionName: EncryptedCollectionName,
+  record: T,
+  dek: CryptoKey | null
+): Promise<DocumentData> {
+  if (!dek) {
+    return record;
+  }
+  const envelope = await encryptPayload(
+    dek,
+    record,
+    householdId,
+    collectionName,
+    record.id
+  );
+  return {
+    id: record.id,
+    ...envelope,
+    serverUpdatedAt: serverTimestamp(),
+  };
+}
+
+async function decodeRecordFromFirestore<T extends { id: string }>(
+  householdId: string,
+  collectionName: EncryptedCollectionName,
+  docId: string,
+  raw: DocumentData,
+  dek: CryptoKey | null
+): Promise<{ item: T | null; wasPlaintext: boolean }> {
+  if (isEncryptedEnvelope(raw)) {
+    if (!dek) {
+      return { item: null, wasPlaintext: false };
+    }
+    const decrypted = await decryptPayload<T>(
+      dek,
+      raw,
+      householdId,
+      collectionName,
+      docId
+    );
+    return {
+      item: { ...decrypted, id: decrypted.id ?? docId },
+      wasPlaintext: false,
+    };
+  }
+  const plain = { ...(raw as T), id: (raw as { id?: string }).id ?? docId };
+  return { item: plain, wasPlaintext: true };
 }
 
 interface InviteLookupDoc {
@@ -97,9 +220,61 @@ export async function fetchUserProfile(uid: string): Promise<UserProfileDoc | nu
   };
 }
 
+export interface HouseholdSummary {
+  id: string;
+  name: string;
+  role: MemberRole;
+}
+
 export async function checkHouseholdExists(householdId: string): Promise<boolean> {
   const snap = await getDoc(doc(db(), 'households', householdId));
   return snap.exists();
+}
+
+export async function fetchUserHouseholds(
+  uid: string,
+  householdIds: string[]
+): Promise<HouseholdSummary[]> {
+  const uniqueIds = Array.from(new Set(householdIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return [];
+
+  const results = await Promise.allSettled(
+    uniqueIds.map(async (id): Promise<HouseholdSummary | null> => {
+      const snap = await getDoc(doc(db(), 'households', id));
+      if (!snap.exists()) return null;
+      const data = snap.data() as Partial<HouseholdFirestoreDoc>;
+      const ownerUids = Array.isArray(data.ownerUids) ? data.ownerUids : [];
+      const writerUids = Array.isArray(data.writerUids) ? data.writerUids : [];
+      const role: MemberRole = ownerUids.includes(uid)
+        ? 'owner'
+        : writerUids.includes(uid)
+          ? 'member'
+          : 'viewer';
+      return {
+        id: snap.id,
+        name: data.name?.trim() || 'Household',
+        role,
+      };
+    })
+  );
+
+  return results
+    .filter(
+      (r): r is PromiseFulfilledResult<HouseholdSummary | null> =>
+        r.status === 'fulfilled'
+    )
+    .map((r) => r.value)
+    .filter((item): item is HouseholdSummary => item !== null);
+}
+
+export async function setActiveHouseholdForUser(
+  uid: string,
+  householdId: string
+): Promise<void> {
+  await updateDoc(doc(db(), 'users', uid), {
+    activeHouseholdId: householdId,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function createHouseholdForUser(params: {
@@ -246,7 +421,8 @@ export async function joinHouseholdWithInviteCode(params: {
   email: string;
   displayName: string;
   inviteCode: string;
-}): Promise<{ householdId: string }> {
+  existingHouseholdIds?: string[];
+}): Promise<HouseholdSummary> {
   const firestore = db();
   const normalizedCode = params.inviteCode.trim().toUpperCase();
   const normalizedEmail = params.email.trim().toLowerCase();
@@ -266,6 +442,9 @@ export async function joinHouseholdWithInviteCode(params: {
   }
   if (invite.expiresAt && invite.expiresAt < todayISO()) {
     throw new Error('INVITE_EXPIRED');
+  }
+  if (params.existingHouseholdIds?.includes(invite.householdId)) {
+    throw new Error('ALREADY_MEMBER');
   }
 
   const today = todayISO();
@@ -333,23 +512,27 @@ export async function joinHouseholdWithInviteCode(params: {
   );
 
   await batch.commit();
-  return { householdId: invite.householdId };
+  return {
+    id: invite.householdId,
+    name: invite.householdName || 'Shared Household',
+    role: invite.role,
+  };
 }
 
-export function subscribeHouseholdWorkspace(
+/**
+ * Subscribes only to structural household metadata (header, vault meta, members, invites).
+ * Financial subcollections are subscribed separately once the vault is unlocked.
+ */
+export function subscribeHouseholdHeader(
   householdId: string,
   callbacks: {
-    onHouseholdDoc: (household: Household, ownerLabels: OwnerLabel[]) => void;
+    onHouseholdDoc: (
+      household: Household,
+      ownerLabels: OwnerLabel[],
+      rawSettings: StoredHouseholdSettings
+    ) => void;
     onMembers: (members: HouseholdMember[]) => void;
     onInvites: (invites: HouseholdInvite[]) => void;
-    onLoans: (loans: Loan[]) => void;
-    onLoanEvents: (events: LoanEvent[]) => void;
-    onPolicies: (policies: InsurancePolicy[]) => void;
-    onInvestments: (investments: Investment[]) => void;
-    onSnapshots: (snapshots: InvestmentSnapshot[]) => void;
-    onDocuments: (documents: HouseholdDocument[]) => void;
-    onReminders: (reminders: Reminder[]) => void;
-    onContacts: (contacts: EmergencyContact[]) => void;
     onMissingHousehold: () => void;
     onError: (error: unknown) => void;
   }
@@ -366,6 +549,9 @@ export function subscribeHouseholdWorkspace(
           return;
         }
         const raw = snap.data() as HouseholdFirestoreDoc;
+        const rawSettings: StoredHouseholdSettings = raw.settings;
+        const { emergencyWhatToDoFirstEncrypted: _enc, ...safeSettings } = rawSettings;
+        void _enc;
         const household: Household = {
           id: raw.id ?? snap.id,
           name: raw.name,
@@ -374,26 +560,18 @@ export function subscribeHouseholdWorkspace(
           createdBy: raw.createdBy,
           isSampleData: Boolean(raw.isSampleData),
           drive: raw.drive,
-          settings: raw.settings,
+          settings: safeSettings,
+          vault: raw.vault,
         };
-        callbacks.onHouseholdDoc(household, Array.isArray(raw.ownerLabels) ? raw.ownerLabels : []);
+        callbacks.onHouseholdDoc(
+          household,
+          Array.isArray(raw.ownerLabels) ? raw.ownerLabels : [],
+          rawSettings
+        );
       },
       callbacks.onError
     )
   );
-
-  const sub = <T,>(path: string, handler: (items: T[]) => void) => {
-    unsubs.push(
-      onSnapshot(
-        collection(firestore, 'households', householdId, path),
-        (snap) => {
-          const items = snap.docs.map((d) => ({ ...(d.data() as T), id: (d.data() as { id?: string }).id ?? d.id }));
-          handler(items);
-        },
-        callbacks.onError
-      )
-    );
-  };
 
   unsubs.push(
     onSnapshot(
@@ -409,17 +587,117 @@ export function subscribeHouseholdWorkspace(
     )
   );
 
-  sub<HouseholdInvite>('invites', callbacks.onInvites);
-  sub<Loan>('loans', callbacks.onLoans);
-  sub<LoanEvent>('loanEvents', callbacks.onLoanEvents);
-  sub<InsurancePolicy>('policies', callbacks.onPolicies);
-  sub<Investment>('investments', callbacks.onInvestments);
-  sub<InvestmentSnapshot>('investmentSnapshots', callbacks.onSnapshots);
-  sub<HouseholdDocument>('documents', callbacks.onDocuments);
-  sub<Reminder>('reminders', callbacks.onReminders);
-  sub<EmergencyContact>('contacts', callbacks.onContacts);
+  unsubs.push(
+    onSnapshot(
+      collection(firestore, 'households', householdId, 'invites'),
+      (snap) => {
+        const items = snap.docs.map((d) => ({
+          ...(d.data() as HouseholdInvite),
+          id: (d.data() as { id?: string }).id ?? d.id,
+        }));
+        callbacks.onInvites(items);
+      },
+      callbacks.onError
+    )
+  );
 
   return () => {
+    for (const unsub of unsubs) {
+      unsub();
+    }
+  };
+}
+
+/**
+ * Subscribes to all 8 financial & emergency subcollections, transparently decrypting
+ * AES-256-GCM envelopes using the in-memory DEK when unlocked.
+ */
+export function subscribeHouseholdFinancialCollections(
+  householdId: string,
+  dek: CryptoKey | null,
+  callbacks: {
+    onLoans: (loans: Loan[]) => void;
+    onLoanEvents: (events: LoanEvent[]) => void;
+    onPolicies: (policies: InsurancePolicy[]) => void;
+    onInvestments: (investments: Investment[]) => void;
+    onSnapshots: (snapshots: InvestmentSnapshot[]) => void;
+    onDocuments: (documents: HouseholdDocument[]) => void;
+    onReminders: (reminders: Reminder[]) => void;
+    onContacts: (contacts: EmergencyContact[]) => void;
+    onPlaintextStats?: (collectionName: EncryptedCollectionName, count: number) => void;
+    onDecryptError?: () => void;
+    onError: (error: unknown) => void;
+  }
+): Unsubscribe {
+  const firestore = db();
+  const unsubs: Unsubscribe[] = [];
+  let active = true;
+
+  const subEncrypted = <T extends { id: string }>(
+    path: EncryptedCollectionName,
+    handler: (items: T[]) => void
+  ) => {
+    let seq = 0;
+    unsubs.push(
+      onSnapshot(
+        collection(firestore, 'households', householdId, path),
+        (snap) => {
+          const mySeq = ++seq;
+          void (async () => {
+            try {
+              let plaintextCount = 0;
+              let hadDecryptFailure = false;
+              const decodedList: Array<T | null> = await Promise.all(
+                snap.docs.map(async (d): Promise<T | null> => {
+                  try {
+                    const res = await decodeRecordFromFirestore<T>(
+                      householdId,
+                      path,
+                      d.id,
+                      d.data(),
+                      dek
+                    );
+                    if (res.wasPlaintext) plaintextCount += 1;
+                    return res.item;
+                  } catch {
+                    hadDecryptFailure = true;
+                    return null;
+                  }
+                })
+              );
+
+              if (!active || mySeq !== seq) return;
+              callbacks.onPlaintextStats?.(path, plaintextCount);
+              if (hadDecryptFailure) {
+                callbacks.onDecryptError?.();
+              }
+              const items: T[] = [];
+              for (const entry of decodedList) {
+                if (entry !== null) items.push(entry);
+              }
+              handler(items);
+            } catch (err) {
+              if (!active || mySeq !== seq) return;
+              callbacks.onError(err);
+            }
+          })();
+        },
+        callbacks.onError
+      )
+    );
+  };
+
+  subEncrypted<Loan>('loans', callbacks.onLoans);
+  subEncrypted<LoanEvent>('loanEvents', callbacks.onLoanEvents);
+  subEncrypted<InsurancePolicy>('policies', callbacks.onPolicies);
+  subEncrypted<Investment>('investments', callbacks.onInvestments);
+  subEncrypted<InvestmentSnapshot>('investmentSnapshots', callbacks.onSnapshots);
+  subEncrypted<HouseholdDocument>('documents', callbacks.onDocuments);
+  subEncrypted<Reminder>('reminders', callbacks.onReminders);
+  subEncrypted<EmergencyContact>('contacts', callbacks.onContacts);
+
+  return () => {
+    active = false;
     for (const unsub of unsubs) {
       unsub();
     }
@@ -436,20 +714,113 @@ export async function saveHouseholdFields(
     settings: HouseholdSettings;
     ownerLabels: OwnerLabel[];
     isSampleData: boolean;
-  }>
+    vault: HouseholdVaultMeta;
+  }>,
+  dek: CryptoKey | null = null
 ): Promise<void> {
-  await updateDoc(doc(db(), 'households', householdId), {
+  const payload: UpdateData<DocumentData> = {
     ...fields,
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (fields.settings) {
+    payload.settings = await prepareSettingsForFirestore(
+      householdId,
+      fields.settings,
+      dek
+    );
+  }
+  await updateDoc(doc(db(), 'households', householdId), payload);
 }
 
-export async function saveLoanDoc(householdId: string, loan: Loan): Promise<void> {
-  await setDoc(doc(db(), 'households', householdId, 'loans', loan.id), loan);
+/**
+ * Encrypts all legacy plaintext documents across all 8 financial subcollections
+ * plus the emergency "what to do first" guide in Firestore.
+ */
+export async function encryptAllExistingRecordsInFirestore(
+  householdId: string,
+  dek: CryptoKey
+): Promise<{ encryptedCount: number }> {
+  const firestore = db();
+  let encryptedCount = 0;
+
+  // 1. Encrypt emergency instructions on household root doc if currently plaintext
+  const hhRef = doc(firestore, 'households', householdId);
+  const hhSnap = await getDoc(hhRef);
+  if (hhSnap.exists()) {
+    const raw = hhSnap.data() as HouseholdFirestoreDoc;
+    if (
+      raw.settings &&
+      raw.settings.emergencyWhatToDoFirst &&
+      !isEncryptedEnvelope(raw.settings.emergencyWhatToDoFirstEncrypted)
+    ) {
+      const nextSettings = await prepareSettingsForFirestore(
+        householdId,
+        raw.settings,
+        dek
+      );
+      await updateDoc(hhRef, {
+        settings: nextSettings,
+        updatedAt: serverTimestamp(),
+      });
+      encryptedCount += 1;
+    }
+  }
+
+  // 2. Encrypt all plaintext records across the 8 financial subcollections in batches
+  const pendingWrites: Array<{
+    ref: ReturnType<typeof doc>;
+    data: DocumentData;
+  }> = [];
+
+  for (const colName of ENCRYPTED_COLLECTIONS) {
+    const snap = await getDocs(collection(firestore, 'households', householdId, colName));
+    for (const d of snap.docs) {
+      const raw = d.data();
+      if (isEncryptedEnvelope(raw)) continue;
+      const cleanRecord =
+        colName === 'documents'
+          ? stripBlobUrl({ ...(raw as HouseholdDocument), id: (raw as { id?: string }).id ?? d.id })
+          : { ...raw, id: (raw as { id?: string }).id ?? d.id };
+      const encoded = await encodeRecordForFirestore(
+        householdId,
+        colName,
+        cleanRecord as { id: string },
+        dek
+      );
+      pendingWrites.push({ ref: d.ref, data: encoded });
+    }
+  }
+
+  const BATCH_LIMIT = 400;
+  for (let i = 0; i < pendingWrites.length; i += BATCH_LIMIT) {
+    const chunk = pendingWrites.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(firestore);
+    for (const item of chunk) {
+      batch.set(item.ref, item.data);
+    }
+    await batch.commit();
+    encryptedCount += chunk.length;
+  }
+
+  return { encryptedCount };
 }
 
-export async function saveLoanEventDoc(householdId: string, event: LoanEvent): Promise<void> {
-  await setDoc(doc(db(), 'households', householdId, 'loanEvents', event.id), event);
+export async function saveLoanDoc(
+  householdId: string,
+  loan: Loan,
+  dek: CryptoKey | null = null
+): Promise<void> {
+  const data = await encodeRecordForFirestore(householdId, 'loans', loan, dek);
+  await setDoc(doc(db(), 'households', householdId, 'loans', loan.id), data);
+}
+
+export async function saveLoanEventDoc(
+  householdId: string,
+  event: LoanEvent,
+  dek: CryptoKey | null = null
+): Promise<void> {
+  const data = await encodeRecordForFirestore(householdId, 'loanEvents', event, dek);
+  await setDoc(doc(db(), 'households', householdId, 'loanEvents', event.id), data);
 }
 
 export async function deleteLoanDocs(
@@ -468,9 +839,11 @@ export async function deleteLoanDocs(
 
 export async function savePolicyDoc(
   householdId: string,
-  policy: InsurancePolicy
+  policy: InsurancePolicy,
+  dek: CryptoKey | null = null
 ): Promise<void> {
-  await setDoc(doc(db(), 'households', householdId, 'policies', policy.id), policy);
+  const data = await encodeRecordForFirestore(householdId, 'policies', policy, dek);
+  await setDoc(doc(db(), 'households', householdId, 'policies', policy.id), data);
 }
 
 export async function deletePolicyDoc(householdId: string, policyId: string): Promise<void> {
@@ -479,21 +852,32 @@ export async function deletePolicyDoc(householdId: string, policyId: string): Pr
 
 export async function saveInvestmentDoc(
   householdId: string,
-  investment: Investment
+  investment: Investment,
+  dek: CryptoKey | null = null
 ): Promise<void> {
-  await setDoc(
-    doc(db(), 'households', householdId, 'investments', investment.id),
-    investment
+  const data = await encodeRecordForFirestore(
+    householdId,
+    'investments',
+    investment,
+    dek
   );
+  await setDoc(doc(db(), 'households', householdId, 'investments', investment.id), data);
 }
 
 export async function saveInvestmentSnapshotDoc(
   householdId: string,
-  snapshot: InvestmentSnapshot
+  snapshot: InvestmentSnapshot,
+  dek: CryptoKey | null = null
 ): Promise<void> {
+  const data = await encodeRecordForFirestore(
+    householdId,
+    'investmentSnapshots',
+    snapshot,
+    dek
+  );
   await setDoc(
     doc(db(), 'households', householdId, 'investmentSnapshots', snapshot.id),
-    snapshot
+    data
   );
 }
 
@@ -513,12 +897,12 @@ export async function deleteInvestmentDocs(
 
 export async function saveDocumentMeta(
   householdId: string,
-  documentItem: HouseholdDocument
+  documentItem: HouseholdDocument,
+  dek: CryptoKey | null = null
 ): Promise<void> {
-  await setDoc(
-    doc(db(), 'households', householdId, 'documents', documentItem.id),
-    stripBlobUrl(documentItem)
-  );
+  const clean = stripBlobUrl(documentItem);
+  const data = await encodeRecordForFirestore(householdId, 'documents', clean, dek);
+  await setDoc(doc(db(), 'households', householdId, 'documents', documentItem.id), data);
 }
 
 export async function deleteDocumentMeta(
@@ -530,9 +914,11 @@ export async function deleteDocumentMeta(
 
 export async function saveReminderDoc(
   householdId: string,
-  reminder: Reminder
+  reminder: Reminder,
+  dek: CryptoKey | null = null
 ): Promise<void> {
-  await setDoc(doc(db(), 'households', householdId, 'reminders', reminder.id), reminder);
+  const data = await encodeRecordForFirestore(householdId, 'reminders', reminder, dek);
+  await setDoc(doc(db(), 'households', householdId, 'reminders', reminder.id), data);
 }
 
 export async function deleteReminderDoc(
@@ -544,9 +930,11 @@ export async function deleteReminderDoc(
 
 export async function saveContactDoc(
   householdId: string,
-  contact: EmergencyContact
+  contact: EmergencyContact,
+  dek: CryptoKey | null = null
 ): Promise<void> {
-  await setDoc(doc(db(), 'households', householdId, 'contacts', contact.id), contact);
+  const data = await encodeRecordForFirestore(householdId, 'contacts', contact, dek);
+  await setDoc(doc(db(), 'households', householdId, 'contacts', contact.id), data);
 }
 
 export async function deleteContactDoc(

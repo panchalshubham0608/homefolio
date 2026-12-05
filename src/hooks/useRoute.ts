@@ -33,13 +33,12 @@ function parseHash(): AppRoute {
     case 'emergency':
       return { page: 'emergency' };
     case 'settings':
-      return {
-        page: 'settings',
-        tab:
-          param && VALID_SETTINGS_TABS.has(param)
-            ? (param as 'sharing' | 'contacts' | 'integrations' | 'export' | 'account')
-            : 'sharing',
-      };
+      return param && VALID_SETTINGS_TABS.has(param)
+        ? {
+            page: 'settings',
+            tab: param as 'sharing' | 'contacts' | 'integrations' | 'export' | 'account',
+          }
+        : { page: 'settings' };
     default:
       return { page: 'overview' };
   }
@@ -60,7 +59,7 @@ function serializeRoute(route: AppRoute): string {
     case 'emergency':
       return '#/emergency';
     case 'settings':
-      return route.tab ? `#/settings/${encodeURIComponent(route.tab)}` : '#/settings/sharing';
+      return route.tab ? `#/settings/${encodeURIComponent(route.tab)}` : '#/settings';
   }
 }
 

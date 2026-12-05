@@ -10,6 +10,7 @@ import type {
   RateType,
   ReminderRecurrence,
   ReminderType,
+  RepaymentDebitMode,
 } from '../types/finance';
 
 export const LOAN_TYPE_LABELS: Record<LoanType, string> = {
@@ -33,6 +34,13 @@ export const LOAN_EVENT_LABELS: Record<LoanEventType, string> = {
   prepayment: 'Prepayment',
   emi_recorded: 'EMI recorded',
   rate_revision: 'Rate revision',
+};
+
+export const REPAYMENT_DEBIT_MODE_LABELS: Record<RepaymentDebitMode, string> = {
+  nach_autodebit: 'Auto-debit / NACH',
+  ecs: 'ECS',
+  standing_instruction: 'Standing Instruction',
+  manual: 'Manual transfer',
 };
 
 export const INSURANCE_TYPE_LABELS: Record<InsuranceType, string> = {
@@ -130,9 +138,9 @@ export const MEMBER_ROLE_LABELS: Record<MemberRole, string> = {
 };
 
 export const MEMBER_ROLE_DESCRIPTIONS: Record<MemberRole, string> = {
-  owner: 'Full read/write access, member invites, role management, Drive sharing and export.',
-  member: 'Read & write access to shared household records, reminders and Drive vault files.',
-  viewer: 'Read-only access to household records and the Emergency Guide (ideal for parents or trusted family).',
+  owner: 'Full access to view, edit, manage family members, update settings, and export data.',
+  member: 'Can view and edit shared household records, reminders, and documents.',
+  viewer: 'Read-only access to household records and the Emergency Guide — ideal for parents or trusted relatives.',
 };
 
 export const OWNER_SWATCHES = [

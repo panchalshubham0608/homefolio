@@ -1,83 +1,50 @@
-.share-member-row {
+.share-invite-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.invite-created-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: var(--status-active-bg);
+  border: 1px solid var(--status-active-border);
+  color: var(--status-active-ink);
+  font-size: 0.82rem;
+}
+
+.invite-created-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 11px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  flex-wrap: wrap;
-}
-
-.share-member-left {
-  display: flex;
-  align-items: center;
   gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.share-member-name {
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: var(--ink-primary);
-  display: flex;
-  align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
 }
 
-.share-member-meta {
-  font-size: 0.76rem;
-  color: var(--ink-muted);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.share-member-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.share-role-select {
-  height: 30px;
-  padding: 0 8px;
-  font-size: 0.78rem;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border-strong);
+.invite-created-code {
+  font-family: var(--font-mono);
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
+  border: 1px solid var(--status-active-border);
+  color: var(--ink-primary);
 }
 
-.share-invite-form {
-  padding: 15px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: #faf9f5;
+.share-invite-actions {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  padding-top: 4px;
 }
 
-.share-section-heading {
+.share-invite-expiry {
+  margin: 0;
   font-size: 0.76rem;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--ink-muted);
-  margin-bottom: 6px;
-}
-
-.invite-code-pill {
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  padding: 2px 7px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  color: var(--ink-primary);
+  text-align: center;
 }

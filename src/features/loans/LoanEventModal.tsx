@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Sparkles } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { LOAN_EVENT_LABELS } from '../../data/labels';
 import type { Loan, LoanEventType } from '../../types/finance';
-import { formatINR, todayISO } from '../../utils/format';
+import { formatDate, formatINR, todayISO } from '../../utils/format';
+import { estimateCurrentLoanBalance } from '../../utils/loanEstimate';
 import {
   isValidISODate,
   isValidInterestRate,
@@ -26,12 +28,18 @@ export function LoanEventModal({
   loan,
   defaultType = 'balance_update',
 }: LoanEventModalProps) {
-  const { addLoanEvent } = useHousehold();
+  const { workspace, addLoanEvent } = useHousehold();
+  const estimate = useMemo(
+    () => estimateCurrentLoanBalance(loan, workspace.loanEvents),
+    [loan, workspace.loanEvents]
+  );
+  const basePrincipal = estimate.estimatedPrincipal;
+
   const [eventType, setEventType] = useState<LoanEventType>(defaultType);
   const [date, setDate] = useState(todayISO());
   const [amount, setAmount] = useState('');
-  const [principalAfter, setPrincipalAfter] = useState(String(loan.outstandingPrincipal));
-  const [rateAfter, setRateAfter] = useState(String(loan.interestRate));
+  const [principalAfter, setPrincipalAfter] = useState(String(basePrincipal));
+  const [rateAfter, setRateAfter] = useState(String(estimate.effectiveRate));
   const [source, setSource] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
@@ -78,7 +86,7 @@ export function LoanEventModal({
       amount: parsedAmount,
       principalReduction:
         eventType === 'prepayment'
-          ? Math.max(0, loan.outstandingPrincipal - parsedPrincipal) || parsedAmount
+          ? Math.max(0, basePrincipal - parsedPrincipal) || parsedAmount
           : undefined,
       principalAfter: parsedPrincipal,
       interestRateAfter: parsedRate,
@@ -88,12 +96,25 @@ export function LoanEventModal({
     onClose();
   };
 
+  const modalTitle =
+    eventType === 'prepayment'
+      ? 'Record Prepayment'
+      : eventType === 'rate_revision'
+        ? 'Log Interest Rate Change'
+        : eventType === 'emi_recorded'
+          ? 'Record EMI Payment'
+          : 'Update Loan Balance';
+
+  const modalSubtitle = estimate.isEstimated
+    ? `${loan.name} · Est. ${formatINR(estimate.estimatedPrincipal)} (Verified ${formatINR(estimate.anchorPrincipal, true)} on ${formatDate(estimate.anchorDate)})`
+    : `${loan.name} · Current: ${formatINR(loan.outstandingPrincipal)}`;
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Update Loan Balance / Log Event"
-      subtitle={`${loan.name} · Current: ${formatINR(loan.outstandingPrincipal)}`}
+      title={modalTitle}
+      subtitle={modalSubtitle}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -148,7 +169,7 @@ export function LoanEventModal({
               setAmount(e.target.value);
               const val = parsePositiveOrZero(e.target.value);
               if (eventType === 'prepayment' && val !== null) {
-                setPrincipalAfter(String(Math.max(0, loan.outstandingPrincipal - val)));
+                setPrincipalAfter(String(Math.max(0, basePrincipal - val)));
               }
             }}
           />
@@ -162,7 +183,22 @@ export function LoanEventModal({
           required
           value={principalAfter}
           onChange={(e) => setPrincipalAfter(e.target.value)}
-          help="Enter the exact figure shown on your lender statement."
+          labelRight={
+            estimate.isEstimated && Number(principalAfter) !== estimate.estimatedPrincipal ? (
+              <button
+                type="button"
+                className="loan-inline-action"
+                onClick={() => setPrincipalAfter(String(estimate.estimatedPrincipal))}
+              >
+                <Sparkles size={12} /> Use est. {formatINR(estimate.estimatedPrincipal, true)}
+              </button>
+            ) : undefined
+          }
+          help={
+            estimate.isEstimated
+              ? `Pre-filled with your estimated balance after ${estimate.emisElapsed} ${estimate.emisElapsed === 1 ? 'EMI' : 'EMIs'}. Adjust to match your bank statement.`
+              : 'Enter the exact figure shown on your lender statement.'
+          }
         />
 
         {eventType === 'rate_revision' ? (
