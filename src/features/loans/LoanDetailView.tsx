@@ -289,11 +289,35 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
         ) : null}
       </div>
 
-      {/* Flagship Deep-Pine Loan Detail Hero */}
-      <section className="loan-detail-hero">
+      {/* Airy Soft-Pastel Loan Detail Hero */}
+      <section
+        className="loan-detail-hero"
+        style={{
+          background:
+            loan.status === 'archived'
+              ? 'linear-gradient(135deg, #f8fafc 0%, #ffffff 100%)'
+              : `linear-gradient(135deg, ${visual.softBg} 0%, #ffffff 68%)`,
+          borderColor: loan.status === 'archived' ? 'var(--border-subtle)' : visual.border,
+        }}
+      >
+        <div
+          className="loan-detail-hero-accent"
+          style={{
+            backgroundColor: loan.status === 'archived' ? '#cbd5e1' : visual.accent,
+          }}
+          aria-hidden="true"
+        />
         <div className="loan-detail-hero-head">
           <div className="loan-detail-hero-id">
-            <span className="loan-detail-medallion" aria-hidden="true">
+            <span
+              className="loan-detail-medallion"
+              style={{
+                backgroundColor: '#ffffff',
+                borderColor: loan.status === 'archived' ? '#e2e8f0' : visual.border,
+                color: loan.status === 'archived' ? '#64748b' : visual.accent,
+              }}
+              aria-hidden="true"
+            >
               <TypeIcon size={21} />
             </span>
             <div style={{ minWidth: 0 }}>
@@ -380,6 +404,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                 cx="42"
                 cy="42"
                 r={ringRadius}
+                stroke={loan.status === 'archived' ? '#94a3b8' : visual.accent}
                 strokeDasharray={ringCircumference}
                 strokeDashoffset={ringOffset}
               />
@@ -611,7 +636,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                 <div
                   className="loan-repay-bankcard"
                   style={{
-                    background: `linear-gradient(135deg, ${repaymentBrand.softBg} 0%, #ffffff 74%)`,
+                    background: `linear-gradient(135deg, ${repaymentBrand.softBg} 0%, #ffffff 72%)`,
                     borderColor: repaymentBrand.borderColor,
                   }}
                 >
@@ -784,7 +809,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                           className={`loan-timeline-dot ${evt.eventType}`}
                           aria-hidden="true"
                         />
-                        <div className="loan-timeline-card">
+                        <div className={`loan-timeline-card evt-${evt.eventType}`}>
                           <div className="flex-between flex-wrap" style={{ gap: 6 }}>
                             <div className="flex-row flex-wrap">
                               <Badge

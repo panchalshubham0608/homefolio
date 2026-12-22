@@ -24,55 +24,47 @@ export interface LoanVisualMeta {
   border: string;
 }
 
+const UNIFIED_LOAN_TONE = {
+  accent: '#0d9488',
+  softBg: '#f0fdfa',
+  border: '#99f6e4',
+} as const;
+
 export const LOAN_VISUAL_META: Record<LoanType, LoanVisualMeta> = {
   home: {
     short: 'Home',
     Icon: Home,
-    accent: '#0d9488',
-    softBg: '#f0fdfa',
-    border: '#99f6e4',
+    ...UNIFIED_LOAN_TONE,
   },
   top_up: {
     short: 'Top-up',
     Icon: Layers,
-    accent: '#0284c7',
-    softBg: '#f0f9ff',
-    border: '#bae6fd',
+    ...UNIFIED_LOAN_TONE,
   },
   vehicle: {
     short: 'Vehicle',
     Icon: Car,
-    accent: '#2563eb',
-    softBg: '#eff6ff',
-    border: '#bfdbfe',
+    ...UNIFIED_LOAN_TONE,
   },
   education: {
     short: 'Education',
     Icon: GraduationCap,
-    accent: '#6366f1',
-    softBg: '#eef2ff',
-    border: '#c7d2fe',
+    ...UNIFIED_LOAN_TONE,
   },
   personal: {
     short: 'Personal',
     Icon: Wallet,
-    accent: '#e11d48',
-    softBg: '#fff1f2',
-    border: '#fecdd3',
+    ...UNIFIED_LOAN_TONE,
   },
   gold: {
     short: 'Gold',
     Icon: Coins,
-    accent: '#d97706',
-    softBg: '#fffbeb',
-    border: '#fde68a',
+    ...UNIFIED_LOAN_TONE,
   },
   other: {
     short: 'Other',
     Icon: Briefcase,
-    accent: '#4b5563',
-    softBg: '#f3f4f6',
-    border: '#d1d5db',
+    ...UNIFIED_LOAN_TONE,
   },
 };
 

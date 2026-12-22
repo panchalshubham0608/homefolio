@@ -4,6 +4,8 @@ export interface InstitutionBrandMeta {
   brandColor: string;
   softBg: string;
   borderColor: string;
+  /** Rich dark jewel gradient tailored to this bank for Wallet-style bank passes. */
+  passGradient: string;
   initials: string;
 }
 
@@ -14,16 +16,51 @@ interface InstitutionPatternRule {
   brandColor: string;
   softBg: string;
   borderColor: string;
+  passGradient?: string;
 }
 
 const FALLBACK_PALETTES = [
-  { brand: '#0d9488', soft: '#f0fdfa', border: '#99f6e4' },
-  { brand: '#2563eb', soft: '#eff6ff', border: '#bfdbfe' },
-  { brand: '#6366f1', soft: '#eef2ff', border: '#c7d2fe' },
-  { brand: '#d97706', soft: '#fffbeb', border: '#fde68a' },
-  { brand: '#c0266a', soft: '#fdf2f8', border: '#fbcfe8' },
-  { brand: '#475569', soft: '#f1f5f9', border: '#cbd5e1' },
+  {
+    brand: '#0d9488',
+    soft: '#f0fdfa',
+    border: '#99f6e4',
+    pass: 'linear-gradient(135deg, #0d9488 0%, #14b8a6 54%, #0ea5e9 100%)',
+  },
+  {
+    brand: '#2563eb',
+    soft: '#eff6ff',
+    border: '#bfdbfe',
+    pass: 'linear-gradient(135deg, #2563eb 0%, #3b82f6 54%, #38bdf8 100%)',
+  },
+  {
+    brand: '#6366f1',
+    soft: '#eef2ff',
+    border: '#c7d2fe',
+    pass: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 56%, #a855f7 100%)',
+  },
+  {
+    brand: '#d97706',
+    soft: '#fffbeb',
+    border: '#fde68a',
+    pass: 'linear-gradient(135deg, #d97706 0%, #f59e0b 58%, #fb923c 100%)',
+  },
+  {
+    brand: '#c0266a',
+    soft: '#fdf2f8',
+    border: '#fbcfe8',
+    pass: 'linear-gradient(135deg, #db2777 0%, #ec4899 56%, #fb7185 100%)',
+  },
+  {
+    brand: '#475569',
+    soft: '#f1f5f9',
+    border: '#cbd5e1',
+    pass: 'linear-gradient(135deg, #475569 0%, #0284c7 56%, #14b8a6 100%)',
+  },
 ] as const;
+
+function deriveBankPassGradient(brandColor: string): string {
+  return `linear-gradient(135deg, ${brandColor} 0%, #0ea5e9 100%)`;
+}
 
 const INSTITUTION_RULES: ReadonlyArray<InstitutionPatternRule> = [
   {
@@ -33,6 +70,7 @@ const INSTITUTION_RULES: ReadonlyArray<InstitutionPatternRule> = [
     brandColor: '#1c64b0',
     softBg: '#ebf4ff',
     borderColor: '#b7d7f7',
+    passGradient: 'linear-gradient(135deg, #1d70c9 0%, #0ea5e9 58%, #06b6d4 100%)',
   },
   {
     id: 'hdfc',
@@ -41,6 +79,7 @@ const INSTITUTION_RULES: ReadonlyArray<InstitutionPatternRule> = [
     brandColor: '#004c8f',
     softBg: '#edf3fb',
     borderColor: '#b8d0ee',
+    passGradient: 'linear-gradient(135deg, #1d4ed8 0%, #2563eb 54%, #38bdf8 100%)',
   },
   {
     id: 'icici',
@@ -49,6 +88,7 @@ const INSTITUTION_RULES: ReadonlyArray<InstitutionPatternRule> = [
     brandColor: '#c9530f',
     softBg: '#fff3eb',
     borderColor: '#fbd0b5',
+    passGradient: 'linear-gradient(135deg, #ea580c 0%, #f97316 58%, #fbbf24 100%)',
   },
   {
     id: 'axis',
@@ -57,6 +97,7 @@ const INSTITUTION_RULES: ReadonlyArray<InstitutionPatternRule> = [
     brandColor: '#97144d',
     softBg: '#fcedf4',
     borderColor: '#ebb7ce',
+    passGradient: 'linear-gradient(135deg, #be185d 0%, #db2777 56%, #f43f5e 100%)',
   },
   {
     id: 'kotak',
@@ -65,6 +106,7 @@ const INSTITUTION_RULES: ReadonlyArray<InstitutionPatternRule> = [
     brandColor: '#d11920',
     softBg: '#feeeee',
     borderColor: '#f8bdbd',
+    passGradient: 'linear-gradient(135deg, #dc2626 0%, #ef4444 52%, #2563eb 100%)',
   },
   {
     id: 'lic',
@@ -197,6 +239,7 @@ export function resolveInstitutionBrand(name: string): InstitutionBrandMeta {
         brandColor: matched.brandColor,
         softBg: matched.softBg,
         borderColor: matched.borderColor,
+        passGradient: matched.passGradient ?? deriveBankPassGradient(matched.brandColor),
         initials,
       };
     }
@@ -210,6 +253,7 @@ export function resolveInstitutionBrand(name: string): InstitutionBrandMeta {
     brandColor: palette.brand,
     softBg: palette.soft,
     borderColor: palette.border,
+    passGradient: palette.pass,
     initials,
   };
 }

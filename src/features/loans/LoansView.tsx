@@ -46,11 +46,11 @@ interface LoansViewProps {
 
 const HERO_SEGMENT_COLORS = [
   '#0d9488',
-  '#3b82f6',
-  '#f59e0b',
-  '#6366f1',
-  '#ec4899',
-  '#64748b',
+  '#14b8a6',
+  '#2dd4bf',
+  '#0f766e',
+  '#34d399',
+  '#5eead4',
 ];
 
 export function LoansView({ selectedId, onNavigate }: LoansViewProps) {
@@ -293,6 +293,7 @@ export function LoansView({ selectedId, onNavigate }: LoansViewProps) {
                     cx="42"
                     cy="42"
                     r={ringRadius}
+                    stroke="#0d9488"
                     strokeDasharray={ringCircumference}
                     strokeDashoffset={ringOffset}
                   />
@@ -389,35 +390,51 @@ export function LoansView({ selectedId, onNavigate }: LoansViewProps) {
             </span>
           </div>
           <div className="loans-emi-rail">
-            {summary.upcomingEmis.map(({ loan, schedule }) => (
-              <button
-                key={loan.id}
-                type="button"
-                className={`loans-emi-tile urgency-${schedule.urgency}`}
-                onClick={() => onNavigate({ page: 'loans', id: loan.id })}
-              >
-                <div className="loans-emi-cal">
-                  <span className="loans-emi-cal-month">{schedule.monthShort}</span>
-                  <span className="loans-emi-cal-day tabular-nums">
-                    {schedule.dayNumber}
-                  </span>
-                </div>
-                <div className="loans-emi-info">
-                  <div className="loans-emi-title-row">
-                    <InstitutionMark name={loan.lender} size="xs" />
-                    <span className="loans-emi-name">{loan.name}</span>
-                  </div>
-                  <div className="loans-emi-row">
-                    <strong className="loans-emi-amount tabular-nums">
-                      {formatINR(loan.emi)}
-                    </strong>
-                    <span className={`loans-emi-badge urgency-${schedule.urgency}`}>
-                      {schedule.countdownLabel}
+            {summary.upcomingEmis.map(({ loan, schedule }) => {
+              const emiVisual = LOAN_VISUAL_META[loan.type];
+              const isUrgent =
+                schedule.urgency === 'today' || schedule.urgency === 'soon';
+              return (
+                <button
+                  key={loan.id}
+                  type="button"
+                  className={`loans-emi-tile urgency-${schedule.urgency}`}
+                  onClick={() => onNavigate({ page: 'loans', id: loan.id })}
+                >
+                  <div
+                    className="loans-emi-cal"
+                    style={
+                      isUrgent
+                        ? undefined
+                        : {
+                            backgroundColor: emiVisual.softBg,
+                            color: emiVisual.accent,
+                            borderColor: emiVisual.border,
+                          }
+                    }
+                  >
+                    <span className="loans-emi-cal-month">{schedule.monthShort}</span>
+                    <span className="loans-emi-cal-day tabular-nums">
+                      {schedule.dayNumber}
                     </span>
                   </div>
-                </div>
-              </button>
-            ))}
+                  <div className="loans-emi-info">
+                    <div className="loans-emi-title-row">
+                      <InstitutionMark name={loan.lender} size="xs" />
+                      <span className="loans-emi-name">{loan.name}</span>
+                    </div>
+                    <div className="loans-emi-row">
+                      <strong className="loans-emi-amount tabular-nums">
+                        {formatINR(loan.emi)}
+                      </strong>
+                      <span className={`loans-emi-badge urgency-${schedule.urgency}`}>
+                        {schedule.countdownLabel}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </section>
       ) : null}
@@ -503,153 +520,204 @@ export function LoansView({ selectedId, onNavigate }: LoansViewProps) {
                   }
                 }}
               >
-                <div className="loan-modern-head">
-                  <div className="loan-modern-identity">
-                    <span
-                      className="loan-type-medallion"
-                      style={{
-                        backgroundColor: visual.softBg,
-                        color: visual.accent,
-                        borderColor: visual.border,
-                      }}
-                      aria-hidden="true"
-                    >
-                      <TypeIcon size={20} />
-                    </span>
+                {/* Clean Single-Color Top Accent Strip */}
+                <div
+                  className="loan-pass-accent-bar"
+                  style={{
+                    backgroundColor:
+                      loan.status === 'archived' ? '#cbd5e1' : visual.accent,
+                  }}
+                  aria-hidden="true"
+                />
 
-                    <div className="loan-modern-title-col">
-                      <h2 className="loan-modern-title">{loan.name}</h2>
-                      <div className="loan-modern-sub">
-                        <InstitutionPill name={loan.lender} size="xs" />
-                        <MaskedField value={loan.accountRef} label="account reference" />
-                        {loan.assetAssociation ? (
-                          <span>· {loan.assetAssociation}</span>
+                {/* Airy Soft-Tinted Pass Header */}
+                <div
+                  className="loan-pass-header"
+                  style={{
+                    background:
+                      loan.status === 'archived'
+                        ? '#f8fafc'
+                        : `linear-gradient(180deg, ${visual.softBg} 0%, #ffffff 100%)`,
+                  }}
+                >
+                  <div className="loan-modern-head">
+                    <div className="loan-modern-identity">
+                      <span
+                        className="loan-type-medallion"
+                        style={{
+                          backgroundColor: '#ffffff',
+                          color:
+                            loan.status === 'archived' ? '#64748b' : visual.accent,
+                          borderColor:
+                            loan.status === 'archived' ? '#e2e8f0' : visual.border,
+                        }}
+                        aria-hidden="true"
+                      >
+                        <TypeIcon size={20} />
+                      </span>
+
+                      <div className="loan-modern-title-col">
+                        <div className="loan-pass-eyebrow-row">
+                          <span
+                            className="loan-pass-type-chip"
+                            style={{
+                              backgroundColor: visual.softBg,
+                              color: visual.accent,
+                              borderColor: visual.border,
+                            }}
+                          >
+                            {LOAN_TYPE_LABELS[loan.type]}
+                          </span>
+                          <InstitutionPill name={loan.lender} size="xs" />
+                        </div>
+                        <h2 className="loan-modern-title">{loan.name}</h2>
+                        <div className="loan-modern-sub">
+                          <MaskedField value={loan.accountRef} label="account reference" />
+                          {loan.assetAssociation ? (
+                            <span className="loan-pass-asset">
+                              · {loan.assetAssociation}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="loan-modern-balance-col">
+                      <div className="loan-modern-balance-row">
+                        {estimate.isEstimated ? (
+                          <span
+                            className="loans-est-badge"
+                            title={`Projected after ${estimate.emisElapsed} ${estimate.emisElapsed === 1 ? 'EMI' : 'EMIs'} since ${formatDate(estimate.anchorDate)}`}
+                          >
+                            Est.
+                          </span>
+                        ) : null}
+                        <div className="loan-modern-balance tabular-nums">
+                          {formatINR(estimate.estimatedPrincipal, compactIndianNumbers)}
+                        </div>
+                      </div>
+                      <div className="loan-modern-balance-meta">
+                        <span
+                          className="loan-modern-repaid-tag tabular-nums"
+                          style={{
+                            backgroundColor: visual.softBg,
+                            color: visual.accent,
+                            borderColor: visual.border,
+                          }}
+                        >
+                          {formatPercent(paidPct, 0)} repaid
+                        </span>
+                        {estimate.isEstimated ? (
+                          <span className="loan-modern-verified-sub">
+                            Verified {formatDate(estimate.anchorDate)}
+                          </span>
                         ) : null}
                       </div>
                     </div>
                   </div>
-
-                  <div className="loan-modern-balance-col">
-                    <div className="loan-modern-balance-row">
-                      {estimate.isEstimated ? (
-                        <span
-                          className="loans-est-badge"
-                          title={`Projected after ${estimate.emisElapsed} ${estimate.emisElapsed === 1 ? 'EMI' : 'EMIs'} since ${formatDate(estimate.anchorDate)}`}
-                        >
-                          Est.
-                        </span>
-                      ) : null}
-                      <div className="loan-modern-balance tabular-nums">
-                        {formatINR(estimate.estimatedPrincipal, compactIndianNumbers)}
-                      </div>
-                    </div>
-                    <div className="loan-modern-balance-meta">
-                      <span className="loan-modern-repaid-tag tabular-nums">
-                        {formatPercent(paidPct, 0)} repaid
-                      </span>
-                      {estimate.isEstimated ? (
-                        <span className="loan-modern-verified-sub">
-                          Verified {formatDate(estimate.anchorDate)}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
                 </div>
 
-                {/* Live Chips: Type, Members, Status, Next EMI, Household Goal */}
-                <div className="loan-modern-chips">
-                  <Badge tone="neutral">{LOAN_TYPE_LABELS[loan.type]}</Badge>
-                  <MemberOwnersChip
-                    owners={loanOwners}
-                    allMembers={workspace.members}
-                  />
-                  {loan.status === 'archived' ? (
-                    <Badge tone="stale">Archived</Badge>
-                  ) : loan.flaggedForReview ? (
-                    <Badge tone="warn">Needs review</Badge>
-                  ) : stale ? (
-                    <Badge tone="stale">Stale</Badge>
-                  ) : null}
-                  {emiSchedule ? (
-                    <span
-                      className={`loan-due-pill urgency-${emiSchedule.urgency}`}
-                    >
-                      EMI {formatOrdinalDay(loan.dueDay)} ·{' '}
-                      {emiSchedule.countdownLabel}
-                    </span>
-                  ) : null}
-                  {loan.targetClosureDate ? (
-                    <Badge tone="goal">
-                      <Target size={11} /> Goal:{' '}
-                      {formatMonthYear(loan.targetClosureDate)}
-                    </Badge>
-                  ) : null}
-                </div>
-
-                {/* Thick Tinted Payoff Progress Bar */}
-                <div className="loan-modern-progress-block">
-                  <div className="loan-modern-progress-track" aria-hidden="true">
-                    <div
-                      className="loan-modern-progress-fill"
-                      style={{
-                        width: `${paidPct}%`,
-                        backgroundColor: visual.accent,
-                      }}
+                {/* Crisp White Pass Body */}
+                <div className="loan-pass-body">
+                  {/* Live Chips: Members, Status, Next EMI, Household Goal */}
+                  <div className="loan-modern-chips">
+                    <MemberOwnersChip
+                      owners={loanOwners}
+                      allMembers={workspace.members}
                     />
-                  </div>
-                  <div className="loan-modern-progress-meta tabular-nums">
-                    <span>{formatINR(paidAmount, true)} principal paid</span>
-                    <span>of {formatINR(loan.principalOriginal, true)}</span>
-                  </div>
-                </div>
-
-                {/* Tactile 3-Column Metrics Dock */}
-                <div className="loan-modern-metrics">
-                  <div className="loan-modern-metric">
-                    <span className="loan-metric-label">Monthly EMI</span>
-                    <span className="loan-metric-val">
-                      {formatINR(loan.emi)}
-                    </span>
-                  </div>
-                  <div className="loan-modern-metric">
-                    <span className="loan-metric-label">Interest rate</span>
-                    <span className="loan-metric-val">
-                      {loan.interestRate}%{' '}
-                      <span className="loan-metric-sub">
-                        {RATE_TYPE_LABELS[loan.rateType]}
+                    {loan.status === 'archived' ? (
+                      <Badge tone="stale">Archived</Badge>
+                    ) : loan.flaggedForReview ? (
+                      <Badge tone="warn">Needs review</Badge>
+                    ) : stale ? (
+                      <Badge tone="stale">Stale</Badge>
+                    ) : null}
+                    {emiSchedule ? (
+                      <span
+                        className={`loan-due-pill urgency-${emiSchedule.urgency}`}
+                      >
+                        EMI {formatOrdinalDay(loan.dueDay)} ·{' '}
+                        {emiSchedule.countdownLabel}
                       </span>
-                    </span>
+                    ) : null}
+                    {loan.targetClosureDate ? (
+                      <Badge tone="goal">
+                        <Target size={11} /> Goal:{' '}
+                        {formatMonthYear(loan.targetClosureDate)}
+                      </Badge>
+                    ) : null}
                   </div>
-                  <div className="loan-modern-metric">
-                    <span className="loan-metric-label">Contractual end</span>
-                    <span className="loan-metric-val">
-                      {formatMonthYear(loan.contractualEndDate)}{' '}
-                      {estimate.estimatedRemainingMonths > 0 ? (
-                        <span className="loan-metric-sub">
-                          · {formatTenure(estimate.estimatedRemainingMonths)}
-                        </span>
-                      ) : null}
-                    </span>
-                  </div>
-                </div>
 
-                {/* Footer with protection/doc badges and tap affordance */}
-                <div className="loan-modern-footer">
-                  <div className="loan-modern-footer-left">
-                    <span className="loan-footer-pill">
-                      <Shield size={12} />
-                      {linkedPoliciesCount}{' '}
-                      {linkedPoliciesCount === 1 ? 'policy' : 'policies'}
-                    </span>
-                    <span className="loan-footer-pill">
-                      <FolderLock size={12} />
-                      {linkedDocsCount}{' '}
-                      {linkedDocsCount === 1 ? 'doc' : 'docs'}
-                    </span>
+                  {/* Clean Single-Hue Payoff Progress Bar */}
+                  <div className="loan-modern-progress-block">
+                    <div className="loan-modern-progress-track" aria-hidden="true">
+                      <div
+                        className="loan-modern-progress-fill"
+                        style={{
+                          width: `${paidPct}%`,
+                          backgroundColor: visual.accent,
+                        }}
+                      />
+                    </div>
+                    <div className="loan-modern-progress-meta tabular-nums">
+                      <span>
+                        <strong className="loan-progress-paid-strong">
+                          {formatINR(paidAmount, true)}
+                        </strong>{' '}
+                        principal paid
+                      </span>
+                      <span>of {formatINR(loan.principalOriginal, true)}</span>
+                    </div>
                   </div>
-                  <div className="loan-modern-footer-right">
-                    <span>Updated {formatRelativeAge(loan.lastBalanceUpdateDate)}</span>
-                    <ChevronRight size={15} className="loan-card-arrow" />
+
+                  {/* Tactile 3-Column Metrics Dock */}
+                  <div className="loan-modern-metrics">
+                    <div className="loan-modern-metric">
+                      <span className="loan-metric-label">Monthly EMI</span>
+                      <span className="loan-metric-val">
+                        {formatINR(loan.emi)}
+                      </span>
+                    </div>
+                    <div className="loan-modern-metric">
+                      <span className="loan-metric-label">Interest rate</span>
+                      <span className="loan-metric-val">
+                        {loan.interestRate}%{' '}
+                        <span className="loan-metric-sub">
+                          {RATE_TYPE_LABELS[loan.rateType]}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="loan-modern-metric">
+                      <span className="loan-metric-label">Contractual end</span>
+                      <span className="loan-metric-val">
+                        {formatMonthYear(loan.contractualEndDate)}{' '}
+                        {estimate.estimatedRemainingMonths > 0 ? (
+                          <span className="loan-metric-sub">
+                            · {formatTenure(estimate.estimatedRemainingMonths)}
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Footer with protection/doc badges and tap affordance */}
+                  <div className="loan-modern-footer">
+                    <div className="loan-modern-footer-left">
+                      <span className="loan-footer-pill">
+                        <Shield size={12} />
+                        {linkedPoliciesCount}{' '}
+                        {linkedPoliciesCount === 1 ? 'policy' : 'policies'}
+                      </span>
+                      <span className="loan-footer-pill">
+                        <FolderLock size={12} />
+                        {linkedDocsCount}{' '}
+                        {linkedDocsCount === 1 ? 'doc' : 'docs'}
+                      </span>
+                    </div>
+                    <div className="loan-modern-footer-right">
+                      <span>Updated {formatRelativeAge(loan.lastBalanceUpdateDate)}</span>
+                      <ChevronRight size={15} className="loan-card-arrow" />
+                    </div>
                   </div>
                 </div>
               </article>
