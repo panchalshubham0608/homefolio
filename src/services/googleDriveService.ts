@@ -74,8 +74,10 @@ async function driveJsonFetch<T>(
       if (res.status === 401) {
         detail = 'Google Drive session expired. Please reconnect Google Drive.';
       } else if (res.status === 403 && apiMsg?.toLowerCase().includes('api has not been used')) {
-        detail =
-          'Google Drive API is not enabled on your Firebase/Google Cloud project yet. Enable "Google Drive API" in Google Cloud Console and retry.';
+        const projectNum = apiMsg.match(/project\s+(\d+)/i)?.[1];
+        detail = projectNum
+          ? `Google Drive API (drive.googleapis.com) is not enabled on Google Cloud project #${projectNum} yet, or is still propagating. Confirm Google Drive API is enabled on project #${projectNum} in Google Cloud Console, wait 2–5 minutes, and retry.`
+          : 'Google Drive API (drive.googleapis.com) is not enabled on your Firebase/Google Cloud project yet, or is still propagating. Enable it in Google Cloud Console, wait 2–5 minutes, and retry.';
       } else if (apiMsg) {
         detail = apiMsg;
       }

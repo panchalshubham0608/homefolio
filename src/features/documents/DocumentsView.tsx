@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { DOCUMENT_CATEGORY_LABELS, DRIVE_FOLDERS } from '../../data/labels';
+import { formatFinancialYearLabel } from '../loans/loanDocuments';
 import type {
   AppRoute,
   DocumentCategory,
@@ -262,6 +263,9 @@ export function DocumentsView({ onNavigate, onOpenShare }: DocumentsViewProps) {
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="flex-row flex-wrap" style={{ marginBottom: 3 }}>
                       <Badge tone="neutral">{DOCUMENT_CATEGORY_LABELS[doc.category]}</Badge>
+                      {doc.financialYear ? (
+                        <Badge tone="goal">{formatFinancialYearLabel(doc.financialYear)}</Badge>
+                      ) : null}
                       <OwnerChip owner={owner} />
                       {doc.syncStatus === 'drive_synced' ? (
                         <Badge tone="active">Google Drive</Badge>

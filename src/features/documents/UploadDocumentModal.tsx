@@ -1,17 +1,30 @@
-import { useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import { useMemo, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import {
+  CalendarRange,
   FileCheck2,
   Folder,
   Loader2,
   Lock,
+  RefreshCw,
   UploadCloud,
   X,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { DOCUMENT_CATEGORY_LABELS, DRIVE_FOLDERS } from '../../data/labels';
-import type { DocumentCategory, DocumentLink } from '../../types/finance';
-import { formatFileSize } from '../../utils/format';
+import type {
+  DocumentCategory,
+  DocumentLink,
+  HouseholdDocument,
+} from '../../types/finance';
+import { formatDate, formatFileSize } from '../../utils/format';
 import { isValidISODate, validateUploadFile } from '../../utils/validation';
+import {
+  buildFinancialYearOptions,
+  formatFinancialYearLabel,
+  getIndianFinancialYearForDate,
+  isFinancialYearTrackedCategory,
+  resolveDocumentFinancialYear,
+} from '../loans/loanDocuments';
 import { Button } from '../../components/ui/Button';
 import { Drawer } from '../../components/ui/Drawer';
 import { SelectField, TextAreaField, TextField } from '../../components/ui/Field';
@@ -21,23 +34,29 @@ import './UploadDocumentModal.css';
 export interface UploadDocumentPreset {
   loanId?: string;
   loanName?: string;
+  loanStartDate?: string;
   title?: string;
   category?: DocumentCategory;
   issuer?: string;
   driveFolder?: string;
   checklistKey?: string;
+  financialYear?: string;
+  effectiveDate?: string;
+  notes?: string;
 }
 
 interface UploadDocumentModalProps {
   open: boolean;
   onClose: () => void;
   preset?: UploadDocumentPreset;
+  onUploaded?: (doc: HouseholdDocument) => void;
 }
 
 export function UploadDocumentModal({
   open,
   onClose,
   preset,
+  onUploaded,
 }: UploadDocumentModalProps) {
   const {
     workspace,
@@ -49,10 +68,15 @@ export function UploadDocumentModal({
     clearDriveError,
     connectGoogleDrive,
     uploadDocumentWithDrive,
+    replaceDocumentFileWithDrive,
   } = useHousehold();
 
   const isLoanUpload = Boolean(preset?.loanId);
   const rootName = workspace.household.drive.rootFolderName.trim() || 'Homefolio Vault';
+  const targetLoan = preset?.loanId
+    ? workspace.loans.find((l) => l.id === preset.loanId)
+    : undefined;
+  const resolvedLoanName = preset?.loanName ?? targetLoan?.name;
 
   // Non-loan uploads use general household Drive folders (loans always upload per loan account)
   const generalFolders = DRIVE_FOLDERS.filter(
@@ -62,32 +86,89 @@ export function UploadDocumentModal({
     return `/${rootName}/${leaf}`;
   });
 
+  const initialCategory: DocumentCategory =
+    preset?.category ?? (isLoanUpload ? 'loan_statement' : 'policy_document');
+  const initialFy = preset?.financialYear ?? getIndianFinancialYearForDate();
+
+  const buildAutoFyTitle = (cat: DocumentCategory, fy: string) => {
+    const label =
+      cat === 'interest_certificate' ? 'Interest Certificate' : 'Loan Statement';
+    return `${resolvedLoanName ? `${resolvedLoanName} — ` : ''}${label} (${formatFinancialYearLabel(fy)})`;
+  };
+
   const [dragging, setDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sanitizedName, setSanitizedName] = useState('');
   const [fileError, setFileError] = useState('');
 
-  const [title, setTitle] = useState(preset?.title ?? '');
-  const [category, setCategory] = useState<DocumentCategory>(
-    preset?.category ?? (isLoanUpload ? 'loan_statement' : 'policy_document')
+  const [title, setTitle] = useState(() =>
+    isFinancialYearTrackedCategory(initialCategory) && !preset?.title
+      ? buildAutoFyTitle(initialCategory, initialFy)
+      : preset?.title ?? ''
   );
+  const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
+  const [category, setCategory] = useState<DocumentCategory>(initialCategory);
+  const [financialYear, setFinancialYear] = useState<string>(initialFy);
+  const [fyConflictMode, setFyConflictMode] = useState<'replace' | 'keep_both'>('replace');
   const [issuer, setIssuer] = useState(preset?.issuer ?? '');
   const [driveFolder, setDriveFolder] = useState<string>(
     preset?.driveFolder ?? generalFolders[0] ?? `/${rootName}/Identity & General`
   );
   const [ownerLabelId, setOwnerLabelId] = useState(workspace.ownerLabels[0]?.id ?? '');
-  const [effectiveDate, setEffectiveDate] = useState('');
+  const [effectiveDate, setEffectiveDate] = useState(preset?.effectiveDate ?? '');
   const [expiryDate, setExpiryDate] = useState('');
   const [links, setLinks] = useState<DocumentLink[]>(() =>
     preset?.loanId ? [{ entityType: 'loan', entityId: preset.loanId }] : []
   );
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(preset?.notes ?? '');
   const [error, setError] = useState('');
 
-  const targetLoan = preset?.loanId
-    ? workspace.loans.find((l) => l.id === preset.loanId)
-    : undefined;
-  const resolvedLoanName = preset?.loanName ?? targetLoan?.name;
+  const isFyTrackedDoc = isFinancialYearTrackedCategory(category);
+
+  const fyOptions = useMemo(() => {
+    const base = buildFinancialYearOptions(
+      targetLoan?.startDate ?? preset?.loanStartDate
+    );
+    return base.includes(financialYear) ? base : [financialYear, ...base];
+  }, [targetLoan?.startDate, preset?.loanStartDate, financialYear]);
+
+  // Detect if this loan already has a same-category document for the selected financial year
+  const existingSameFyDoc = useMemo(() => {
+    if (!isFyTrackedDoc || !preset?.loanId || !financialYear) return null;
+    const expectedSlotKey =
+      category === 'interest_certificate' ? 'interest_certificate' : 'latest_statement';
+    const matches = workspace.documents
+      .filter(
+        (d) =>
+          (d.category === category || d.checklistKey === expectedSlotKey) &&
+          d.links.some((l) => l.entityType === 'loan' && l.entityId === preset.loanId) &&
+          resolveDocumentFinancialYear(d) === financialYear
+      )
+      .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+    return matches[0] ?? null;
+  }, [isFyTrackedDoc, category, preset?.loanId, financialYear, workspace.documents]);
+
+  const willReplaceExistingFy = Boolean(existingSameFyDoc && fyConflictMode === 'replace');
+
+  const handleCategoryChange = (nextCategory: DocumentCategory) => {
+    setCategory(nextCategory);
+    setFyConflictMode('replace');
+    if (!titleManuallyEdited) {
+      if (isFinancialYearTrackedCategory(nextCategory)) {
+        setTitle(buildAutoFyTitle(nextCategory, financialYear));
+      } else {
+        setTitle('');
+      }
+    }
+  };
+
+  const handleFinancialYearChange = (nextFy: string) => {
+    setFinancialYear(nextFy);
+    setFyConflictMode('replace');
+    if (isFyTrackedDoc && !titleManuallyEdited) {
+      setTitle(buildAutoFyTitle(category, nextFy));
+    }
+  };
 
   const handleFile = (file: File | undefined) => {
     setFileError('');
@@ -160,6 +241,37 @@ export function UploadDocumentModal({
       ? [{ entityType: 'loan', entityId: preset.loanId }]
       : links.filter((l) => l.entityType !== 'loan');
 
+    const resolvedChecklistKey =
+      category === 'interest_certificate'
+        ? 'interest_certificate'
+        : category === 'loan_statement'
+          ? 'latest_statement'
+          : preset?.checklistKey;
+
+    if (existingSameFyDoc && fyConflictMode === 'replace') {
+      const replaced = await replaceDocumentFileWithDrive(
+        existingSameFyDoc.id,
+        selectedFile,
+        sanitizedName,
+        {
+          title: title.trim(),
+          category,
+          issuer: issuer.trim() || 'Household upload',
+          ownerLabelId,
+          checklistKey: resolvedChecklistKey,
+          financialYear: isFyTrackedDoc ? financialYear : undefined,
+          effectiveDate: effectiveDate || undefined,
+          expiryDate: expiryDate || undefined,
+          notes: notes.trim() || undefined,
+        }
+      );
+      if (replaced) {
+        onUploaded?.(existingSameFyDoc);
+        onClose();
+      }
+      return;
+    }
+
     const saved = await uploadDocumentWithDrive({
       file: selectedFile,
       fileName: sanitizedName,
@@ -170,13 +282,15 @@ export function UploadDocumentModal({
       ownerLabelId,
       links: finalLinks,
       loanId: preset?.loanId,
-      checklistKey: preset?.checklistKey,
+      checklistKey: resolvedChecklistKey,
+      financialYear: isFyTrackedDoc ? financialYear : undefined,
       effectiveDate: effectiveDate || undefined,
       expiryDate: expiryDate || undefined,
       notes: notes.trim() || undefined,
     });
 
     if (saved) {
+      onUploaded?.(saved);
       onClose();
     }
   };
@@ -208,12 +322,18 @@ export function UploadDocumentModal({
           >
             {driveBusy ? (
               <>
-                <Loader2 size={14} className="upload-spin" /> Uploading…
+                <Loader2 size={14} className="upload-spin" />{' '}
+                {willReplaceExistingFy ? 'Replacing…' : 'Uploading…'}
               </>
             ) : isLiveFirestore ? (
               <>
-                <GoogleDriveMark size={14} /> Upload to Google Drive
+                <GoogleDriveMark size={14} />{' '}
+                {willReplaceExistingFy
+                  ? `Replace ${formatFinancialYearLabel(financialYear)}`
+                  : 'Upload to Google Drive'}
               </>
+            ) : willReplaceExistingFy ? (
+              `Replace ${formatFinancialYearLabel(financialYear)}`
             ) : (
               'Save Document'
             )}
@@ -351,11 +471,14 @@ export function UploadDocumentModal({
           required
           placeholder={
             isLoanUpload
-              ? 'e.g. Sanction Letter or Loan Statement — Dec 2026'
+              ? 'e.g. Sanction Letter or Interest Certificate (FY 2026–27)'
               : 'e.g. HDFC Ergo Policy Bond — FY26'
           }
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            setTitleManuallyEdited(true);
+          }}
           disabled={driveBusy}
         />
 
@@ -364,7 +487,7 @@ export function UploadDocumentModal({
             id="doc-category"
             label="Category"
             value={category}
-            onChange={(e) => setCategory(e.target.value as DocumentCategory)}
+            onChange={(e) => handleCategoryChange(e.target.value as DocumentCategory)}
             disabled={driveBusy}
           >
             {(Object.keys(DOCUMENT_CATEGORY_LABELS) as DocumentCategory[]).map((key) => (
@@ -383,6 +506,79 @@ export function UploadDocumentModal({
             disabled={driveBusy}
           />
         </div>
+
+        {isFyTrackedDoc ? (
+          <div className="upload-fy-panel">
+            <div className="upload-fy-head">
+              <span className="upload-fy-eyebrow">
+                <CalendarRange size={13} aria-hidden="true" /> Financial year (Apr–Mar)
+              </span>
+              <span className="text-muted" style={{ fontSize: '0.72rem' }}>
+                {category === 'interest_certificate'
+                  ? 'One certificate per FY · replace provisional with final anytime'
+                  : 'One statement per FY · replace with latest statement anytime'}
+              </span>
+            </div>
+
+            <SelectField
+              id="doc-fy"
+              label="Financial year"
+              value={financialYear}
+              onChange={(e) => handleFinancialYearChange(e.target.value)}
+              disabled={driveBusy}
+            >
+              {fyOptions.map((fy) => (
+                <option key={fy} value={fy}>
+                  {formatFinancialYearLabel(fy)}
+                  {fy === getIndianFinancialYearForDate() ? ' (Current FY)' : ''}
+                </option>
+              ))}
+            </SelectField>
+
+            {existingSameFyDoc ? (
+              <div className="upload-fy-conflict">
+                <div className="upload-fy-conflict-info">
+                  <RefreshCw size={13} aria-hidden="true" />
+                  <span>
+                    <strong>{formatFinancialYearLabel(financialYear)}</strong> already has{' '}
+                    <span className="upload-fy-filename">{existingSameFyDoc.fileName}</span>{' '}
+                    (uploaded {formatDate(existingSameFyDoc.uploadedAt)}).
+                  </span>
+                </div>
+                <div
+                  className="upload-fy-mode-row"
+                  role="radiogroup"
+                  aria-label="Action for existing financial year document"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={fyConflictMode === 'replace'}
+                    className={`upload-fy-mode-btn ${
+                      fyConflictMode === 'replace' ? 'is-selected' : ''
+                    }`.trim()}
+                    disabled={driveBusy}
+                    onClick={() => setFyConflictMode('replace')}
+                  >
+                    Replace {formatFinancialYearLabel(financialYear)} copy
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={fyConflictMode === 'keep_both'}
+                    className={`upload-fy-mode-btn ${
+                      fyConflictMode === 'keep_both' ? 'is-selected' : ''
+                    }`.trim()}
+                    disabled={driveBusy}
+                    onClick={() => setFyConflictMode('keep_both')}
+                  >
+                    Keep both copies
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className={isLoanUpload ? undefined : 'form-grid-2'}>
           {!isLoanUpload ? (

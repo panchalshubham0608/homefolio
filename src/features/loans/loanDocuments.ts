@@ -9,6 +9,10 @@ export interface LoanMustHaveDocSpec {
   fallbackCategories?: DocumentCategory[];
   /** Optional keyword match against document title/filename when `category === 'other'`. */
   titlePattern?: RegExp;
+  /** Allows attaching multiple documents under this slot (e.g. one Interest Certificate per FY). */
+  allowMultiple?: boolean;
+  /** Organizes uploaded documents under this slot by Indian Financial Year (Apr–Mar). */
+  trackByFinancialYear?: boolean;
 }
 
 export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[]> = {
@@ -36,10 +40,22 @@ export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[
     },
     {
       key: 'latest_statement',
-      label: 'Latest loan statement / IT certificate',
-      hint: 'Verified balance & Section 24(b) / 80C tax proof',
+      label: 'Loan statements',
+      hint: 'Annual balance & EMI payment ledger (one per FY)',
       category: 'loan_statement',
       fallbackCategories: ['loan_statement'],
+      allowMultiple: true,
+      trackByFinancialYear: true,
+    },
+    {
+      key: 'interest_certificate',
+      label: 'Interest certificates',
+      hint: 'Annual Section 24(b) & 80C tax certificate (one per FY)',
+      category: 'interest_certificate',
+      fallbackCategories: ['interest_certificate'],
+      titlePattern: /interest\s*cert|\bit\s*cert|24\s*\(b\)|provisional\s*cert/i,
+      allowMultiple: true,
+      trackByFinancialYear: true,
     },
     {
       key: 'property_lod',
@@ -73,10 +89,22 @@ export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[
     },
     {
       key: 'latest_statement',
-      label: 'Latest loan statement',
-      hint: 'Verified outstanding balance & payment ledger',
+      label: 'Account statements',
+      hint: 'Annual balance & payment ledger (one per FY)',
       category: 'loan_statement',
       fallbackCategories: ['loan_statement'],
+      allowMultiple: true,
+      trackByFinancialYear: true,
+    },
+    {
+      key: 'interest_certificate',
+      label: 'Interest certificates',
+      hint: 'Annual provisional / final interest certificate (one per FY)',
+      category: 'interest_certificate',
+      fallbackCategories: ['interest_certificate'],
+      titlePattern: /interest\s*cert|\bit\s*cert|24\s*\(b\)|provisional\s*cert/i,
+      allowMultiple: true,
+      trackByFinancialYear: true,
     },
   ],
   vehicle: [
@@ -96,10 +124,12 @@ export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[
     },
     {
       key: 'latest_statement',
-      label: 'Latest loan statement',
-      hint: 'Verified outstanding balance & payment history',
+      label: 'Loan statements',
+      hint: 'Annual balance & payment history (one per FY)',
       category: 'loan_statement',
       fallbackCategories: ['loan_statement'],
+      allowMultiple: true,
+      trackByFinancialYear: true,
     },
     {
       key: 'rc_hypothecation',
@@ -133,10 +163,12 @@ export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[
     },
     {
       key: 'latest_statement',
-      label: 'Statement & Section 80E certificate',
-      hint: 'Verified balance & tax-deductible interest proof',
+      label: 'Statements & Section 80E certs',
+      hint: 'Annual balance & tax-deductible interest proof (by FY)',
       category: 'loan_statement',
       fallbackCategories: ['loan_statement'],
+      allowMultiple: true,
+      trackByFinancialYear: true,
     },
   ],
   gold: [
@@ -157,10 +189,12 @@ export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[
     },
     {
       key: 'latest_statement',
-      label: 'Latest loan statement',
-      hint: 'Verified principal & accrued interest balance',
+      label: 'Loan statements',
+      hint: 'Annual principal & accrued interest balance (by FY)',
       category: 'loan_statement',
       fallbackCategories: ['loan_statement'],
+      allowMultiple: true,
+      trackByFinancialYear: true,
     },
   ],
   personal: [
@@ -180,10 +214,12 @@ export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[
     },
     {
       key: 'latest_statement',
-      label: 'Latest loan statement',
-      hint: 'Verified balance & EMI payment ledger',
+      label: 'Loan statements',
+      hint: 'Annual balance & EMI payment ledger (one per FY)',
       category: 'loan_statement',
       fallbackCategories: ['loan_statement'],
+      allowMultiple: true,
+      trackByFinancialYear: true,
     },
   ],
   other: [
@@ -203,10 +239,12 @@ export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[
     },
     {
       key: 'latest_statement',
-      label: 'Latest loan statement',
-      hint: 'Current verified balance & transaction history',
+      label: 'Loan statements',
+      hint: 'Annual balance & transaction history (one per FY)',
       category: 'loan_statement',
       fallbackCategories: ['loan_statement'],
+      allowMultiple: true,
+      trackByFinancialYear: true,
     },
   ],
 };
@@ -237,10 +275,115 @@ export function buildLoanDriveFolderPath(
   return `/${root}/Loans/${buildLoanDriveFolderName(loan)}`;
 }
 
+/**
+ * Returns true for document categories organized per Indian Financial Year (Apr–Mar).
+ */
+export function isFinancialYearTrackedCategory(category: DocumentCategory): boolean {
+  return category === 'interest_certificate' || category === 'loan_statement';
+}
+
+/**
+ * Returns the canonical Indian Financial Year (Apr–Mar) string for a date, e.g. `FY 2026-27`.
+ */
+export function getIndianFinancialYearForDate(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = date.getMonth(); // 0 = Jan, 3 = Apr
+  const startYear = month >= 3 ? year : year - 1;
+  const endShort = String((startYear + 1) % 100).padStart(2, '0');
+  return `FY ${startYear}-${endShort}`;
+}
+
+/**
+ * Normalizes any FY string (`FY 2025-26`, `FY25-26`, `2025-26`) to canonical `FY YYYY-YY`.
+ */
+export function normalizeFinancialYear(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  const fullMatch = trimmed.match(/(?:FY\s*)?(20\d{2})\s*[-–/]\s*(\d{2,4})/i);
+  if (fullMatch) {
+    const startYear = Number(fullMatch[1]);
+    const endRaw = Number(fullMatch[2]);
+    const expectedEnd2 = (startYear + 1) % 100;
+    const end2 = endRaw >= 100 ? endRaw % 100 : endRaw;
+    if (end2 === expectedEnd2) {
+      return `FY ${startYear}-${String(expectedEnd2).padStart(2, '0')}`;
+    }
+  }
+  const shortMatch = trimmed.match(/FY\s*(\d{2})\s*[-–/]\s*(\d{2})/i);
+  if (shortMatch) {
+    const startYear = 2000 + Number(shortMatch[1]);
+    const end2 = Number(shortMatch[2]);
+    if (end2 === (startYear + 1) % 100) {
+      return `FY ${startYear}-${String(end2).padStart(2, '0')}`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Formats canonical `FY 2026-27` with an en-dash (`FY 2026–27`) for UI labels.
+ */
+export function formatFinancialYearLabel(fy: string): string {
+  return fy.replace('-', '–');
+}
+
+/**
+ * Builds descending Indian Financial Year options from current FY back to the loan start year
+ * (minimum 6 financial years, capped at 25).
+ */
+export function buildFinancialYearOptions(
+  loanStartDate?: string,
+  now: Date = new Date()
+): string[] {
+  const currentStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  let earliestStartYear = currentStartYear - 5;
+
+  if (loanStartDate) {
+    const m = loanStartDate.match(/^(\d{4})-(\d{2})-/);
+    if (m) {
+      const y = Number(m[1]);
+      const mo = Number(m[2]); // 1-12
+      const loanStartFy = mo >= 4 ? y : y - 1;
+      if (Number.isFinite(loanStartFy) && loanStartFy <= currentStartYear) {
+        earliestStartYear = Math.min(earliestStartYear, loanStartFy);
+      }
+    }
+  }
+
+  earliestStartYear = Math.max(earliestStartYear, currentStartYear - 24);
+
+  const options: string[] = [];
+  for (let y = currentStartYear; y >= earliestStartYear; y -= 1) {
+    const endShort = String((y + 1) % 100).padStart(2, '0');
+    options.push(`FY ${y}-${endShort}`);
+  }
+  return options;
+}
+
+/**
+ * Extracts a document's financial year from explicit metadata, title, or filename.
+ */
+export function resolveDocumentFinancialYear(
+  doc: Pick<HouseholdDocument, 'financialYear' | 'title' | 'fileName'>
+): string | undefined {
+  return (
+    normalizeFinancialYear(doc.financialYear) ??
+    normalizeFinancialYear(doc.title) ??
+    normalizeFinancialYear(doc.fileName)
+  );
+}
+
+function financialYearSortKey(doc: HouseholdDocument): string {
+  const fy = resolveDocumentFinancialYear(doc);
+  if (fy) return `1-${fy}-${doc.uploadedAt}`;
+  return `0-0000-00-${doc.uploadedAt}`;
+}
+
 export interface LoanDocumentChecklistResolution {
   items: Array<{
     spec: LoanMustHaveDocSpec;
     matchedDoc: HouseholdDocument | null;
+    matchedDocs: HouseholdDocument[];
   }>;
   additionalDocs: HouseholdDocument[];
   completedCount: number;
@@ -263,53 +406,73 @@ export function resolveLoanDocumentChecklist(
     b.uploadedAt.localeCompare(a.uploadedAt)
   );
 
+  const matchedByKey = new Map<string, HouseholdDocument[]>();
+  const recordMatch = (spec: LoanMustHaveDocSpec, doc: HouseholdDocument) => {
+    const list = matchedByKey.get(spec.key) ?? [];
+    list.push(doc);
+    matchedByKey.set(spec.key, list);
+    usedDocIds.add(doc.id);
+  };
+  const canTakeMore = (spec: LoanMustHaveDocSpec): boolean =>
+    Boolean(spec.allowMultiple) || (matchedByKey.get(spec.key)?.length ?? 0) === 0;
+
   // Pass 1: exact `checklistKey` match
-  const matchedByKey = new Map<string, HouseholdDocument>();
   for (const spec of specs) {
-    const exact = sortedDocs.find(
-      (doc) => !usedDocIds.has(doc.id) && doc.checklistKey === spec.key
-    );
-    if (exact) {
-      matchedByKey.set(spec.key, exact);
-      usedDocIds.add(exact.id);
+    for (const doc of sortedDocs) {
+      if (!canTakeMore(spec)) break;
+      if (!usedDocIds.has(doc.id) && doc.checklistKey === spec.key) {
+        recordMatch(spec, doc);
+      }
     }
   }
 
   // Pass 2: category fallback across all specs before keyword heuristics
+  // Skip documents explicitly tagged for a different purpose (e.g. `event_proof`).
   for (const spec of specs) {
-    if (matchedByKey.has(spec.key)) continue;
+    if (!canTakeMore(spec)) continue;
     if (!spec.fallbackCategories || spec.fallbackCategories.length === 0) continue;
-    const byCategory = sortedDocs.find(
-      (doc) =>
+    for (const doc of sortedDocs) {
+      if (!canTakeMore(spec)) break;
+      if (
         !usedDocIds.has(doc.id) &&
-        spec.fallbackCategories!.includes(doc.category)
-    );
-    if (byCategory) {
-      matchedByKey.set(spec.key, byCategory);
-      usedDocIds.add(byCategory.id);
+        !doc.checklistKey &&
+        spec.fallbackCategories.includes(doc.category)
+      ) {
+        recordMatch(spec, doc);
+      }
     }
   }
 
   // Pass 3: title / filename keyword fallback for remaining unmatched specs
   // Restricted to `other` or the spec's own category so e.g. a `loan_statement` never steals `loan_agreement`.
   for (const spec of specs) {
-    if (matchedByKey.has(spec.key) || !spec.titlePattern) continue;
-    const byPattern = sortedDocs.find(
-      (doc) =>
+    if (!canTakeMore(spec) || !spec.titlePattern) continue;
+    for (const doc of sortedDocs) {
+      if (!canTakeMore(spec)) break;
+      if (
         !usedDocIds.has(doc.id) &&
+        !doc.checklistKey &&
         (doc.category === 'other' || doc.category === spec.category) &&
-        (spec.titlePattern!.test(doc.title) || spec.titlePattern!.test(doc.fileName))
-    );
-    if (byPattern) {
-      matchedByKey.set(spec.key, byPattern);
-      usedDocIds.add(byPattern.id);
+        (spec.titlePattern.test(doc.title) || spec.titlePattern.test(doc.fileName))
+      ) {
+        recordMatch(spec, doc);
+      }
     }
   }
 
-  const items = specs.map((spec) => ({
-    spec,
-    matchedDoc: matchedByKey.get(spec.key) ?? null,
-  }));
+  const items = specs.map((spec) => {
+    const rawMatches = matchedByKey.get(spec.key) ?? [];
+    const matchedDocs = spec.trackByFinancialYear
+      ? [...rawMatches].sort((a, b) =>
+          financialYearSortKey(b).localeCompare(financialYearSortKey(a))
+        )
+      : rawMatches;
+    return {
+      spec,
+      matchedDoc: matchedDocs[0] ?? null,
+      matchedDocs,
+    };
+  });
   const additionalDocs = sortedDocs.filter((doc) => !usedDocIds.has(doc.id));
   const completedCount = items.filter((item) => item.matchedDoc !== null).length;
 

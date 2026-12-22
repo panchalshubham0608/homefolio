@@ -99,6 +99,7 @@ export const DOCUMENT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
   policy_document: 'Policy Document',
   sanction_letter: 'Sanction Letter',
   loan_statement: 'Loan Statement',
+  interest_certificate: 'Interest Certificate',
   amortisation_schedule: 'Amortisation Schedule',
   investment_statement: 'Investment Statement',
   claim_instructions: 'Claim Instructions',

@@ -810,6 +810,66 @@
   border-radius: var(--radius-pill);
 }
 
+.loan-event-proof-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.loan-event-proof-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 120ms ease;
+}
+
+.loan-event-proof-chip svg {
+  color: var(--brand);
+  flex-shrink: 0;
+}
+
+.loan-event-proof-chip:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  transform: translateY(-1px);
+}
+
+.loan-event-attach-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.loan-event-attach-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand-ink);
+  background: var(--brand-soft);
+}
+
 /* Linked Records */
 .linked-record-box {
   display: flex;
@@ -1007,6 +1067,90 @@
 .loan-doc-upload-pill:hover {
   background: #ccfbf1;
   border-color: var(--brand);
+}
+
+/* Multi-document checklist group (e.g., Interest Certificates per Financial Year) */
+.loan-doc-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.loan-doc-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.loan-doc-group-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.loan-doc-count-tag {
+  font-size: 0.67rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+
+.loan-doc-group-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.loan-doc-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 11px;
+  background: var(--bg-surface);
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background 140ms ease;
+}
+
+.loan-doc-subrow:first-child {
+  border-top: 0;
+}
+
+.loan-doc-subrow:hover {
+  background: var(--brand-soft);
+}
+
+.loan-doc-fy-pill {
+  font-size: 0.69rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--goal-soft);
+  border: 1px solid var(--goal-border);
+  color: var(--goal);
+  flex-shrink: 0;
+}
+
+.loan-doc-subrow-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-primary);
 }
 
 @media (max-width: 680px) {

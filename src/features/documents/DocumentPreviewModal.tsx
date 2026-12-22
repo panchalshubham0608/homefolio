@@ -1,20 +1,22 @@
 import { useState, type ChangeEvent } from 'react';
 import {
+  ArrowUpRight,
   Download,
-  ExternalLink,
+  Eye,
   FileText,
   HardDrive,
+  Loader2,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { DOCUMENT_CATEGORY_LABELS } from '../../data/labels';
 import { isSafeDriveUrl } from '../../services/googleDriveService';
+import { formatFinancialYearLabel } from '../loans/loanDocuments';
 import type { AppRoute, HouseholdDocument } from '../../types/finance';
 import { formatDate, formatFileSize } from '../../utils/format';
 import { validateUploadFile } from '../../utils/validation';
 import { Badge, OwnerChip } from '../../components/ui/Badge';
-import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { GoogleDriveMark } from '../../components/ui/GoogleDriveMark';
 import { Modal } from '../../components/ui/Modal';
@@ -110,16 +112,25 @@ export function DocumentPreviewModal({
           setReplaceError('');
           onClose();
         }}
-        title={doc.title}
-        subtitle={`${DOCUMENT_CATEGORY_LABELS[doc.category]} · ${doc.issuer}`}
+        title={liveDoc.title}
+        subtitle={`${DOCUMENT_CATEGORY_LABELS[liveDoc.category]} · ${liveDoc.issuer}`}
         size="lg"
         footer={
-          <div className="flex-between flex-wrap" style={{ width: '100%' }}>
-            <div className="flex-row flex-wrap">
+          <div className="doc-modal-footer">
+            <div className="doc-modal-footer-group is-manage">
               {canWrite ? (
                 <>
-                  <label className="doc-replace-label">
-                    <RefreshCw size={13} /> {driveBusy ? 'Uploading…' : 'Replace file'}
+                  <label
+                    className={`doc-action-pill is-subtle ${
+                      driveBusy ? 'is-disabled' : ''
+                    }`.trim()}
+                  >
+                    <RefreshCw
+                      size={14}
+                      className={driveBusy ? 'doc-spin' : undefined}
+                      aria-hidden="true"
+                    />
+                    <span>{driveBusy ? 'Uploading…' : 'Replace file'}</span>
                     <input
                       type="file"
                       accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
@@ -127,38 +138,45 @@ export function DocumentPreviewModal({
                       onChange={(e) => void handleReplace(e)}
                     />
                   </label>
-                  <Button
-                    variant="danger-soft"
-                    size="sm"
+                  <button
+                    type="button"
+                    className="doc-action-pill is-danger"
+                    disabled={driveBusy}
                     onClick={() => setDeleteOpen(true)}
                   >
-                    <Trash2 size={13} /> Delete
-                  </Button>
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Delete</span>
+                  </button>
                 </>
               ) : null}
             </div>
-            <div className="flex-row">
+
+            <div className="doc-modal-footer-group is-primary">
               {hasSafeDriveLink ? (
                 <a
                   href={liveDoc.driveWebViewLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="btn btn-secondary btn-sm"
+                  className="doc-action-pill is-drive"
                 >
-                  <ExternalLink size={13} /> Open in Drive
+                  <GoogleDriveMark size={14} />
+                  <span>Open in Drive</span>
+                  <ArrowUpRight size={13} className="doc-action-ext" aria-hidden="true" />
                 </a>
               ) : null}
-              <Button variant="secondary" size="sm" onClick={onClose}>
-                Close
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
+              <button
+                type="button"
+                className="doc-action-pill is-brand"
                 disabled={driveBusy}
                 onClick={() => void handleDownload()}
               >
-                <Download size={14} /> {driveBusy ? 'Loading…' : 'Download'}
-              </Button>
+                {driveBusy ? (
+                  <Loader2 size={14} className="doc-spin" aria-hidden="true" />
+                ) : (
+                  <Download size={14} aria-hidden="true" />
+                )}
+                <span>{driveBusy ? 'Loading…' : 'Download'}</span>
+              </button>
             </div>
           </div>
         }
@@ -179,32 +197,45 @@ export function DocumentPreviewModal({
               />
             ) : isDriveSynced ? (
               <>
-                <GoogleDriveMark size={34} />
-                <strong style={{ fontSize: '0.94rem' }}>{liveDoc.fileName}</strong>
-                <p className="text-muted" style={{ fontSize: '0.8rem', maxWidth: 420 }}>
-                  Stored unencrypted in your private Google Drive folder (
-                  {formatFileSize(liveDoc.fileSizeBytes)}). Load it here or open directly
-                  in Google Drive.
-                </p>
-                <div className="flex-row flex-wrap" style={{ justifyContent: 'center' }}>
-                  <Button
-                    variant="primary"
-                    size="sm"
+                <span className="doc-preview-emblem" aria-hidden="true">
+                  <GoogleDriveMark size={28} />
+                </span>
+                <div className="doc-preview-copy">
+                  <strong className="doc-preview-filename">{liveDoc.fileName}</strong>
+                  <p className="doc-preview-hint">
+                    Stored unencrypted in your private Google Drive folder (
+                    {formatFileSize(liveDoc.fileSizeBytes)}). Load an inline preview or
+                    open directly in Drive.
+                  </p>
+                </div>
+                <div className="doc-preview-actions">
+                  <button
+                    type="button"
+                    className="doc-action-pill is-brand"
                     disabled={driveBusy}
                     onClick={() => void loadDriveDocumentPreview(liveDoc.id)}
                   >
-                    {driveBusy
-                      ? driveStatusMessage || 'Loading from Drive…'
-                      : 'Load preview from Drive'}
-                  </Button>
+                    {driveBusy ? (
+                      <Loader2 size={14} className="doc-spin" aria-hidden="true" />
+                    ) : (
+                      <Eye size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {driveBusy
+                        ? driveStatusMessage || 'Loading preview…'
+                        : 'Load preview'}
+                    </span>
+                  </button>
                   {hasSafeDriveLink ? (
                     <a
                       href={liveDoc.driveWebViewLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn btn-secondary btn-sm"
+                      className="doc-action-pill is-drive"
                     >
-                      <ExternalLink size={13} /> Open in Google Drive
+                      <GoogleDriveMark size={14} />
+                      <span>Open in Drive</span>
+                      <ArrowUpRight size={13} className="doc-action-ext" aria-hidden="true" />
                     </a>
                   ) : null}
                 </div>
@@ -241,7 +272,7 @@ export function DocumentPreviewModal({
             <div>
               <div className="meta-item-label">Google Drive folder</div>
               <div className="meta-item-value" style={{ fontSize: '0.83rem' }}>
-                {doc.driveFolder}
+                {liveDoc.driveFolder}
               </div>
             </div>
             <div>
@@ -253,15 +284,23 @@ export function DocumentPreviewModal({
             <div>
               <div className="meta-item-label">Uploaded</div>
               <div className="meta-item-value">
-                {formatDate(doc.uploadedAt)} by {doc.createdBy}
+                {formatDate(liveDoc.uploadedAt)} by {liveDoc.updatedBy || liveDoc.createdBy}
               </div>
             </div>
             <div>
               <div className="meta-item-label">File size &amp; format</div>
               <div className="meta-item-value tabular-nums">
-                {formatFileSize(doc.fileSizeBytes)} · {isPdf ? 'PDF' : 'Image'}
+                {formatFileSize(liveDoc.fileSizeBytes)} · {isPdf ? 'PDF' : 'Image'}
               </div>
             </div>
+            {liveDoc.financialYear ? (
+              <div>
+                <div className="meta-item-label">Financial year</div>
+                <div className="meta-item-value tabular-nums">
+                  {formatFinancialYearLabel(liveDoc.financialYear)}
+                </div>
+              </div>
+            ) : null}
             {doc.effectiveDate ? (
               <div>
                 <div className="meta-item-label">Effective date</div>

@@ -13,6 +13,7 @@ import {
   FileText,
   Flag,
   Landmark,
+  Paperclip,
   Percent,
   Plus,
   RefreshCw,
@@ -33,6 +34,7 @@ import type {
   AppRoute,
   HouseholdDocument,
   Loan,
+  LoanEvent,
   LoanEventType,
 } from '../../types/finance';
 import {
@@ -65,6 +67,9 @@ import {
 } from './loanVisuals';
 import {
   buildLoanDriveFolderPath,
+  formatFinancialYearLabel,
+  getIndianFinancialYearForDate,
+  resolveDocumentFinancialYear,
   resolveLoanDocumentChecklist,
   type LoanMustHaveDocSpec,
 } from './loanDocuments';
@@ -100,11 +105,13 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
     updateLoan,
     toggleArchiveLoan,
     deleteLoan,
+    attachDocumentToLoanEvent,
   } = useHousehold();
 
   const [editOpen, setEditOpen] = useState(false);
   const [repaymentModalOpen, setRepaymentModalOpen] = useState(false);
   const [uploadPreset, setUploadPreset] = useState<UploadDocumentPreset | null>(null);
+  const [uploadTargetEventId, setUploadTargetEventId] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<HouseholdDocument | null>(null);
   const [copiedIfsc, setCopiedIfsc] = useState(false);
   const [eventModalType, setEventModalType] = useState<LoanEventType | null>(null);
@@ -186,16 +193,48 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
       ? Math.round((docChecklist.completedCount / docChecklist.totalCount) * 100)
       : 0;
 
-  const openLoanDocUpload = (spec?: LoanMustHaveDocSpec) => {
+  const openLoanDocUpload = (spec?: LoanMustHaveDocSpec, financialYear?: string) => {
     clearDriveError();
+    setUploadTargetEventId(null);
     setUploadPreset({
       loanId: loan.id,
       loanName: loan.name,
+      loanStartDate: loan.startDate,
       driveFolder: loanDriveFolderPath,
       issuer: loan.lender,
       category: spec?.category ?? 'loan_statement',
-      title: spec ? `${loan.name} — ${spec.label}` : '',
+      title:
+        spec && !spec.trackByFinancialYear ? `${loan.name} — ${spec.label}` : undefined,
       checklistKey: spec?.key,
+      financialYear: spec?.trackByFinancialYear
+        ? financialYear ?? getIndianFinancialYearForDate()
+        : undefined,
+    });
+  };
+
+  const openEventProofUpload = (evt: LoanEvent) => {
+    clearDriveError();
+    setUploadTargetEventId(evt.id);
+    const dateLabel = formatDate(evt.date);
+    const proofTitle =
+      evt.eventType === 'rate_revision' && evt.interestRateAfter !== undefined
+        ? `${loan.name} — Rate change to ${evt.interestRateAfter}% (${dateLabel})`
+        : evt.eventType === 'prepayment' && evt.amount > 0
+          ? `${loan.name} — Prepayment proof ${formatINR(evt.amount, true)} (${dateLabel})`
+          : evt.eventType === 'emi_recorded'
+            ? `${loan.name} — EMI receipt (${dateLabel})`
+            : `${loan.name} — Balance proof (${dateLabel})`;
+    setUploadPreset({
+      loanId: loan.id,
+      loanName: loan.name,
+      loanStartDate: loan.startDate,
+      driveFolder: loanDriveFolderPath,
+      issuer: loan.lender,
+      category: 'other',
+      checklistKey: 'event_proof',
+      title: proofTitle,
+      effectiveDate: evt.date,
+      notes: `Proof for ${LOAN_EVENT_LABELS[evt.eventType]} (${evt.source})`,
     });
   };
 
@@ -735,55 +774,88 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                 </p>
               ) : (
                 <div className="loan-timeline">
-                  {events.map((evt) => (
-                    <div key={evt.id} className="loan-timeline-item">
-                      <span
-                        className={`loan-timeline-dot ${evt.eventType}`}
-                        aria-hidden="true"
-                      />
-                      <div className="loan-timeline-card">
-                        <div className="flex-between flex-wrap" style={{ gap: 6 }}>
-                          <div className="flex-row flex-wrap">
-                            <Badge
-                              tone={
-                                evt.eventType === 'prepayment'
-                                  ? 'goal'
-                                  : evt.eventType === 'rate_revision'
-                                    ? 'warn'
-                                    : 'neutral'
-                              }
-                            >
-                              {LOAN_EVENT_LABELS[evt.eventType]}
-                            </Badge>
-                            <strong style={{ fontSize: '0.88rem' }} className="tabular-nums">
-                              Balance: {formatINR(evt.principalAfter)}
-                            </strong>
-                            {evt.amount > 0 ? (
-                              <span className="loan-event-paid-pill tabular-nums">
-                                Paid {formatINR(evt.amount)}
-                              </span>
-                            ) : null}
-                            {evt.interestRateAfter !== undefined ? (
-                              <span className="loan-event-rate-pill tabular-nums">
-                                Rate → {evt.interestRateAfter}%
-                              </span>
-                            ) : null}
+                  {events.map((evt) => {
+                    const proofDocs = (evt.documentIds ?? [])
+                      .map((docId) => workspace.documents.find((d) => d.id === docId))
+                      .filter((d): d is HouseholdDocument => Boolean(d));
+                    return (
+                      <div key={evt.id} className="loan-timeline-item">
+                        <span
+                          className={`loan-timeline-dot ${evt.eventType}`}
+                          aria-hidden="true"
+                        />
+                        <div className="loan-timeline-card">
+                          <div className="flex-between flex-wrap" style={{ gap: 6 }}>
+                            <div className="flex-row flex-wrap">
+                              <Badge
+                                tone={
+                                  evt.eventType === 'prepayment'
+                                    ? 'goal'
+                                    : evt.eventType === 'rate_revision'
+                                      ? 'warn'
+                                      : 'neutral'
+                                }
+                              >
+                                {LOAN_EVENT_LABELS[evt.eventType]}
+                              </Badge>
+                              <strong style={{ fontSize: '0.88rem' }} className="tabular-nums">
+                                Balance: {formatINR(evt.principalAfter)}
+                              </strong>
+                              {evt.amount > 0 ? (
+                                <span className="loan-event-paid-pill tabular-nums">
+                                  Paid {formatINR(evt.amount)}
+                                </span>
+                              ) : null}
+                              {evt.interestRateAfter !== undefined ? (
+                                <span className="loan-event-rate-pill tabular-nums">
+                                  Rate → {evt.interestRateAfter}%
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="text-muted" style={{ fontSize: '0.75rem' }}>
+                              {formatDate(evt.date)}
+                            </span>
                           </div>
-                          <span className="text-muted" style={{ fontSize: '0.75rem' }}>
-                            {formatDate(evt.date)}
-                          </span>
+                          <div className="text-muted" style={{ fontSize: '0.77rem', marginTop: 5 }}>
+                            Source: {evt.source} · Recorded by {evt.createdBy}
+                          </div>
+                          {evt.notes ? (
+                            <p className="text-secondary" style={{ fontSize: '0.82rem', marginTop: 4 }}>
+                              {evt.notes}
+                            </p>
+                          ) : null}
+                          {proofDocs.length > 0 || canWrite ? (
+                            <div className="loan-event-proof-bar">
+                              {proofDocs.map((doc) => (
+                                <button
+                                  key={doc.id}
+                                  type="button"
+                                  className="loan-event-proof-chip"
+                                  onClick={() => setPreviewDoc(doc)}
+                                >
+                                  <Paperclip size={12} aria-hidden="true" />
+                                  <span className="truncate">{doc.fileName}</span>
+                                  {doc.syncStatus === 'drive_synced' ? (
+                                    <span className="loan-doc-drive-tag">Drive</span>
+                                  ) : null}
+                                </button>
+                              ))}
+                              {canWrite ? (
+                                <button
+                                  type="button"
+                                  className="loan-event-attach-btn"
+                                  onClick={() => openEventProofUpload(evt)}
+                                >
+                                  <Plus size={11} aria-hidden="true" />
+                                  {proofDocs.length > 0 ? 'Add proof' : 'Attach proof'}
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="text-muted" style={{ fontSize: '0.77rem', marginTop: 5 }}>
-                          Source: {evt.source} · Recorded by {evt.createdBy}
-                        </div>
-                        {evt.notes ? (
-                          <p className="text-secondary" style={{ fontSize: '0.82rem', marginTop: 4 }}>
-                            {evt.notes}
-                          </p>
-                        ) : null}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -869,8 +941,82 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                 </div>
 
                 <div className="loan-doc-checklist">
-                  {docChecklist.items.map(({ spec, matchedDoc }) =>
-                    matchedDoc ? (
+                  {docChecklist.items.map(({ spec, matchedDoc, matchedDocs }) => {
+                    if (spec.allowMultiple && matchedDocs.length > 0) {
+                      return (
+                        <div key={spec.key} className="loan-doc-group">
+                          <div className="loan-doc-group-head">
+                            <div className="loan-doc-group-id">
+                              <span className="loan-doc-status is-done" aria-hidden="true">
+                                <CheckCircle2 size={16} />
+                              </span>
+                              <span className="loan-doc-name">{spec.label}</span>
+                              <span className="loan-doc-count-tag tabular-nums">
+                                {matchedDocs.length}{' '}
+                                {spec.trackByFinancialYear
+                                  ? matchedDocs.length === 1
+                                    ? 'FY'
+                                    : 'FYs'
+                                  : matchedDocs.length === 1
+                                    ? 'file'
+                                    : 'files'}
+                              </span>
+                            </div>
+                            {canWrite ? (
+                              <button
+                                type="button"
+                                className="loan-doc-upload-pill"
+                                onClick={() => openLoanDocUpload(spec)}
+                              >
+                                <Plus size={12} />{' '}
+                                {spec.trackByFinancialYear ? 'Add FY' : 'Add'}
+                              </button>
+                            ) : null}
+                          </div>
+
+                          <div className="loan-doc-group-list">
+                            {matchedDocs.map((doc) => {
+                              const fy = resolveDocumentFinancialYear(doc);
+                              return (
+                                <button
+                                  key={doc.id}
+                                  type="button"
+                                  className="loan-doc-subrow"
+                                  onClick={() => setPreviewDoc(doc)}
+                                >
+                                  <div className="loan-doc-copy">
+                                    <div className="loan-doc-title-row">
+                                      {fy ? (
+                                        <span className="loan-doc-fy-pill tabular-nums">
+                                          {formatFinancialYearLabel(fy)}
+                                        </span>
+                                      ) : null}
+                                      <span className="loan-doc-subrow-title truncate">
+                                        {doc.fileName}
+                                      </span>
+                                      {doc.syncStatus === 'drive_synced' ? (
+                                        <span className="loan-doc-drive-tag">Drive</span>
+                                      ) : null}
+                                    </div>
+                                    <span className="loan-doc-sub truncate">
+                                      Updated {formatDate(doc.uploadedAt)} · Tap to preview
+                                      or replace
+                                    </span>
+                                  </div>
+                                  <ChevronRight
+                                    size={14}
+                                    className="text-muted"
+                                    style={{ flexShrink: 0 }}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return matchedDoc ? (
                       <button
                         key={spec.key}
                         type="button"
@@ -916,8 +1062,8 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                           </button>
                         ) : null}
                       </div>
-                    )
-                  )}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1020,8 +1166,16 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
       {uploadPreset ? (
         <UploadDocumentModal
           open={Boolean(uploadPreset)}
-          onClose={() => setUploadPreset(null)}
+          onClose={() => {
+            setUploadPreset(null);
+            setUploadTargetEventId(null);
+          }}
           preset={uploadPreset}
+          onUploaded={
+            uploadTargetEventId
+              ? (doc) => attachDocumentToLoanEvent(uploadTargetEventId, doc.id)
+              : undefined
+          }
         />
       ) : null}
 

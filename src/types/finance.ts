@@ -210,6 +210,8 @@ export interface LoanEvent {
   interestRateAfter?: number;
   source: string;
   notes?: string;
+  /** IDs of HouseholdDocuments attached as proof (e.g. bank rate-change email PDF, prepayment receipt). */
+  documentIds?: string[];
   createdBy: string;
   createdAt: string;
 }
@@ -335,6 +337,7 @@ export type DocumentCategory =
   | 'policy_document'
   | 'sanction_letter'
   | 'loan_statement'
+  | 'interest_certificate'
   | 'amortisation_schedule'
   | 'investment_statement'
   | 'claim_instructions'
@@ -359,6 +362,7 @@ export interface HouseholdDocument extends AuditMeta {
   driveFolderId?: string; // Google Drive parent folder ID when synced
   driveWebViewLink?: string; // https://drive.google.com/file/d/.../view
   checklistKey?: string; // Optional key matching a loan/policy must-have document slot
+  financialYear?: string; // Canonical Indian Financial Year (e.g. "FY 2026-27")
   mimeType: string;
   fileSizeBytes: number;
   ownerLabelId: string;

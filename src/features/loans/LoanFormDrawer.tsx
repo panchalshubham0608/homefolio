@@ -202,13 +202,10 @@ export function LoanFormDrawer({
   const [highestVisited, setHighestVisited] = useState<StepIndex>(isEdit ? 3 : 0);
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
 
-  // TEMP: Pre-filled defaults for reviewing the loan creation journey (revert before shipping)
   // Step 1 — Basics
   const [type, setType] = useState<LoanType>(editingLoan?.type ?? 'home');
-  const [lender, setLender] = useState(editingLoan?.lender ?? 'State Bank of India');
-  const [name, setName] = useState(
-    editingLoan?.name ?? 'SBI Home Loan — Indiranagar 3BHK'
-  );
+  const [lender, setLender] = useState(editingLoan?.lender ?? '');
+  const [name, setName] = useState(editingLoan?.name ?? '');
   const [ownerMemberUids, setOwnerMemberUids] = useState<string[]>(() => {
     if (editingLoan) {
       return resolveLoanOwners(editingLoan, workspace.members).map((m) => m.uid);
@@ -219,48 +216,44 @@ export function LoanFormDrawer({
     return defaultUid ? [defaultUid] : [];
   });
   const [assetAssociation, setAssetAssociation] = useState(
-    editingLoan?.assetAssociation ?? 'Indiranagar Apartment (3BHK)'
+    editingLoan?.assetAssociation ?? ''
   );
 
   // Step 2 — Account Number, Principal & Rate
-  const [accountRef, setAccountRef] = useState(
-    editingLoan?.accountRef ?? 'SBIN003849204821'
-  );
+  const [accountRef, setAccountRef] = useState(editingLoan?.accountRef ?? '');
   const [accountRefConfirm, setAccountRefConfirm] = useState(
-    editingLoan?.accountRef ?? 'SBIN003849204821'
+    editingLoan?.accountRef ?? ''
   );
   const [principalOriginal, setPrincipalOriginal] = useState(
-    editingLoan ? String(editingLoan.principalOriginal) : '5800000'
+    editingLoan ? String(editingLoan.principalOriginal) : ''
   );
   const [outstandingPrincipal, setOutstandingPrincipal] = useState(
-    editingLoan ? String(editingLoan.outstandingPrincipal) : '4260000'
+    editingLoan ? String(editingLoan.outstandingPrincipal) : ''
   );
   const [interestRate, setInterestRate] = useState(
-    editingLoan ? String(editingLoan.interestRate) : '8.55'
+    editingLoan ? String(editingLoan.interestRate) : ''
   );
   const [rateType, setRateType] = useState<RateType>(editingLoan?.rateType ?? 'floating');
 
   // Step 3 — EMI & Timeline
-  const [emi, setEmi] = useState(editingLoan ? String(editingLoan.emi) : '49800');
+  const [emi, setEmi] = useState(editingLoan ? String(editingLoan.emi) : '');
   const [emiEstimateHint, setEmiEstimateHint] = useState('');
-  const [dueDay, setDueDay] = useState(editingLoan ? String(editingLoan.dueDay) : '5');
+  const [dueDay, setDueDay] = useState(editingLoan ? String(editingLoan.dueDay) : '');
   const [customDueDayOpen, setCustomDueDayOpen] = useState(() => {
     if (!editingLoan) return false;
     return !(DUE_DAY_PRESETS as readonly number[]).includes(editingLoan.dueDay);
   });
-  const [startDate, setStartDate] = useState(editingLoan?.startDate ?? '2022-04-05');
+  const [startDate, setStartDate] = useState(editingLoan?.startDate ?? '');
   const [contractualEndDate, setContractualEndDate] = useState(
-    editingLoan?.contractualEndDate ?? '2042-04-05'
+    editingLoan?.contractualEndDate ?? ''
   );
-  const [remainingTenureMonths, setRemainingTenureMonths] = useState(() => {
-    if (editingLoan) return String(editingLoan.remainingTenureMonths);
-    const computed = computeRemainingTenureMonths('2022-04-05', '2042-04-05');
-    return computed !== null ? String(computed) : '';
-  });
+  const [remainingTenureMonths, setRemainingTenureMonths] = useState(
+    editingLoan ? String(editingLoan.remainingTenureMonths) : ''
+  );
   const [tenureManuallyEdited, setTenureManuallyEdited] = useState(isEdit);
-  const [tenureAutoFilled, setTenureAutoFilled] = useState(!isEdit);
+  const [tenureAutoFilled, setTenureAutoFilled] = useState(false);
   const [targetClosureDate, setTargetClosureDate] = useState(
-    editingLoan?.targetClosureDate ?? '2037-04-05'
+    editingLoan?.targetClosureDate ?? ''
   );
   const [error, setError] = useState('');
 

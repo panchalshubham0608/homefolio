@@ -165,6 +165,19 @@ export interface UploadDocumentPayload {
   links: DocumentLink[];
   loanId?: string;
   checklistKey?: string;
+  financialYear?: string;
+  effectiveDate?: string;
+  expiryDate?: string;
+  notes?: string;
+}
+
+export interface ReplaceDocumentMetadataUpdates {
+  title?: string;
+  category?: HouseholdDocument['category'];
+  issuer?: string;
+  ownerLabelId?: string;
+  checklistKey?: string;
+  financialYear?: string;
   effectiveDate?: string;
   expiryDate?: string;
   notes?: string;
@@ -222,7 +235,8 @@ interface HouseholdContextValue {
   replaceDocumentFileWithDrive: (
     docId: string,
     file: File,
-    safeName: string
+    safeName: string,
+    metadataUpdates?: ReplaceDocumentMetadataUpdates
   ) => Promise<boolean>;
   loadDriveDocumentPreview: (docId: string) => Promise<string | null>;
   setupHouseholdVault: (passphrase: string) => Promise<boolean>;
@@ -288,6 +302,7 @@ interface HouseholdContextValue {
   toggleArchiveLoan: (id: string) => void;
   deleteLoan: (id: string) => void;
   addLoanEvent: (input: NewLoanEventInput) => void;
+  attachDocumentToLoanEvent: (eventId: string, documentId: string) => void;
   // Insurance
   createPolicy: (input: NewPolicyInput) => InsurancePolicy;
   updatePolicy: (id: string, input: Partial<NewPolicyInput> & { flaggedForReview?: boolean }) => void;
@@ -1993,6 +2008,33 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     [actorName, canWrite, activeHouseholdId, runPersist]
   );
 
+  const attachDocumentToLoanEvent = useCallback(
+    (eventId: string, documentId: string) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.loanEvents.find((e) => e.id === eventId);
+      if (!existing) return;
+      const currentIds = existing.documentIds ?? [];
+      if (currentIds.includes(documentId)) return;
+      const updatedEvent: LoanEvent = {
+        ...existing,
+        documentIds: [...currentIds, documentId],
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        loanEvents: prev.loanEvents.map((e) =>
+          e.id === eventId ? updatedEvent : e
+        ),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveLoanEventDoc(activeHouseholdId, updatedEvent, vaultKeyRef.current),
+          'Failed to attach proof document to loan entry.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
+  );
+
   // Insurance CRUD
   const createPolicy = useCallback(
     (input: NewPolicyInput): InsurancePolicy => {
@@ -2487,13 +2529,35 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           // Best-effort soft-trash in Google Drive
         });
       }
+      const affectedEvents: LoanEvent[] = [];
+      for (const evt of workspaceRef.current.loanEvents) {
+        if (evt.documentIds?.includes(id)) {
+          const remaining = evt.documentIds.filter((docId) => docId !== id);
+          affectedEvents.push({
+            ...evt,
+            documentIds: remaining.length > 0 ? remaining : undefined,
+          });
+        }
+      }
       setWorkspace((prev) => ({
         ...prev,
         documents: prev.documents.filter((d) => d.id !== id),
+        loanEvents:
+          affectedEvents.length > 0
+            ? prev.loanEvents.map(
+                (evt) => affectedEvents.find((u) => u.id === evt.id) ?? evt
+              )
+            : prev.loanEvents,
       }));
       if (activeHouseholdId) {
+        const dek = vaultKeyRef.current;
         runPersist(
-          deleteDocumentMeta(activeHouseholdId, id),
+          Promise.all([
+            deleteDocumentMeta(activeHouseholdId, id),
+            ...affectedEvents.map((evt) =>
+              saveLoanEventDoc(activeHouseholdId, evt, dek)
+            ),
+          ]),
           'Failed to delete document metadata.'
         );
       }
@@ -2651,6 +2715,8 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         persistDriveConfig({ rootFolderId, loansFolderId, sharedCount });
         return true;
       } catch (err: unknown) {
+        driveSessionRef.current = null;
+        setDriveSessionActive(false);
         setDriveError(
           err instanceof Error
             ? err.message
@@ -2775,6 +2841,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
             driveFolderId: targetFolderId,
             driveWebViewLink: uploaded.webViewLink,
             checklistKey: payload.checklistKey,
+            financialYear: payload.financialYear || undefined,
             mimeType: payload.file.type,
             fileSizeBytes: payload.file.size,
             ownerLabelId: payload.ownerLabelId,
@@ -2797,6 +2864,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           driveFileId: generateSecureId('drv'),
           driveFolder: targetFolderPath,
           checklistKey: payload.checklistKey,
+          financialYear: payload.financialYear || undefined,
           mimeType: payload.file.type,
           fileSizeBytes: payload.file.size,
           ownerLabelId: payload.ownerLabelId,
@@ -2835,10 +2903,39 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   );
 
   const replaceDocumentFileWithDrive = useCallback(
-    async (docId: string, file: File, safeName: string): Promise<boolean> => {
+    async (
+      docId: string,
+      file: File,
+      safeName: string,
+      metadataUpdates?: ReplaceDocumentMetadataUpdates
+    ): Promise<boolean> => {
       if (!canWrite) return false;
       const existing = workspaceRef.current.documents.find((d) => d.id === docId);
       if (!existing) return false;
+
+      const resolvedMeta = {
+        title: metadataUpdates?.title?.trim() || existing.title,
+        category: metadataUpdates?.category ?? existing.category,
+        issuer: metadataUpdates?.issuer?.trim() || existing.issuer,
+        ownerLabelId: metadataUpdates?.ownerLabelId ?? existing.ownerLabelId,
+        checklistKey: metadataUpdates?.checklistKey ?? existing.checklistKey,
+        financialYear:
+          metadataUpdates?.financialYear !== undefined
+            ? metadataUpdates.financialYear || undefined
+            : existing.financialYear,
+        effectiveDate:
+          metadataUpdates?.effectiveDate !== undefined
+            ? metadataUpdates.effectiveDate || undefined
+            : existing.effectiveDate,
+        expiryDate:
+          metadataUpdates?.expiryDate !== undefined
+            ? metadataUpdates.expiryDate || undefined
+            : existing.expiryDate,
+        notes:
+          metadataUpdates?.notes !== undefined
+            ? metadataUpdates.notes.trim() || undefined
+            : existing.notes,
+      };
 
       setDriveError('');
       setDriveBusy(true);
@@ -2894,7 +2991,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
             file,
             fileName: safeName,
             parentFolderId: targetFolderId,
-            description: existing.title,
+            description: resolvedMeta.title,
           });
 
           const previousDriveFileId =
@@ -2912,6 +3009,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
 
           const updated: HouseholdDocument = {
             ...existing,
+            ...resolvedMeta,
             fileName: safeName,
             driveFileId: uploaded.id,
             driveFolderId: targetFolderId,
@@ -2944,14 +3042,32 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         }
 
         // Local preview mode fallback
+        const today = todayISO();
         nextPreviewUrl = URL.createObjectURL(file);
-        replaceDocumentFile(docId, {
+        if (existing.localPreviewUrl) {
+          URL.revokeObjectURL(existing.localPreviewUrl);
+          activeBlobUrlsRef.current.delete(existing.localPreviewUrl);
+          localDocPreviewMapRef.current.delete(docId);
+        }
+        activeBlobUrlsRef.current.add(nextPreviewUrl);
+        localDocPreviewMapRef.current.set(docId, nextPreviewUrl);
+        const updatedLocal: HouseholdDocument = {
+          ...existing,
+          ...resolvedMeta,
           fileName: safeName,
           driveFileId: generateSecureId('drv'),
           mimeType: file.type,
           fileSizeBytes: file.size,
           localPreviewUrl: nextPreviewUrl,
-        });
+          syncStatus: 'local_session',
+          uploadedAt: today,
+          updatedAt: today,
+          updatedBy: actorName,
+        };
+        setWorkspace((prev) => ({
+          ...prev,
+          documents: prev.documents.map((d) => (d.id === docId ? updatedLocal : d)),
+        }));
         return true;
       } catch (err: unknown) {
         if (nextPreviewUrl) {
@@ -2975,7 +3091,6 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       getValidDriveToken,
       isLiveFirestore,
       persistDriveConfig,
-      replaceDocumentFile,
       runPersist,
     ]
   );
@@ -3260,6 +3375,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     toggleArchiveLoan,
     deleteLoan,
     addLoanEvent,
+    attachDocumentToLoanEvent,
     createPolicy,
     updatePolicy,
     toggleArchivePolicy,
