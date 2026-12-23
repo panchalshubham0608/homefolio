@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { buildSafeDriveFolderUrl } from '../../services/googleDriveService';
-import type { Loan } from '../../types/finance';
+import type { InsurancePolicy, Loan } from '../../types/finance';
+import { buildPolicyDriveFolderName } from '../insurance/policyDocuments';
 import { buildLoanDriveFolderName } from '../loans/loanDocuments';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -26,8 +27,12 @@ import { formatDate } from '../../utils/format';
 import './DriveConnectCard.css';
 
 interface DriveConnectCardProps {
-  variant: 'loan' | 'banner' | 'settings';
+  variant: 'loan' | 'policy' | 'banner' | 'settings';
   loan?: Pick<Loan, 'id' | 'name' | 'driveFolderId' | 'driveFolderName'>;
+  policy?: Pick<
+    InsurancePolicy,
+    'id' | 'policyName' | 'driveFolderId' | 'driveFolderName'
+  >;
   onOpenShare?: () => void;
   onOpenSettings?: () => void;
 }
@@ -35,6 +40,7 @@ interface DriveConnectCardProps {
 export function DriveConnectCard({
   variant,
   loan,
+  policy,
   onOpenShare,
   onOpenSettings,
 }: DriveConnectCardProps) {
@@ -61,6 +67,10 @@ export function DriveConnectCard({
   const loanFolderName = loan ? buildLoanDriveFolderName(loan) : '';
   const loanFolderUrl = loan?.driveFolderId
     ? buildSafeDriveFolderUrl(loan.driveFolderId)
+    : null;
+  const policyFolderName = policy ? buildPolicyDriveFolderName(policy) : '';
+  const policyFolderUrl = policy?.driveFolderId
+    ? buildSafeDriveFolderUrl(policy.driveFolderId)
     : null;
   const sharedCount = workspace.members.filter((m) => m.driveAccessGranted).length;
 
@@ -145,6 +155,116 @@ export function DriveConnectCard({
                 ) : driveSessionActive || drive.connected ? (
                   <>
                     <FolderPlus size={13} /> Create loan folder
+                  </>
+                ) : (
+                  <>
+                    <GoogleDriveMark size={13} /> Connect Google Drive
+                  </>
+                )}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="drive-loan-foot">
+          {driveBusy && driveStatusMessage ? (
+            <span className="drive-live-progress">
+              <Loader2 size={12} className="drive-spin" /> {driveStatusMessage}
+            </span>
+          ) : (
+            <span>
+              Files are stored unencrypted in this Drive folder · Details &amp; links stay
+              encrypted in Homefolio.
+            </span>
+          )}
+        </div>
+
+        {driveError ? (
+          <div className="drive-inline-error" role="alert">
+            <span>{driveError}</span>
+            <button
+              type="button"
+              className="drive-inline-error-close"
+              aria-label="Dismiss error"
+              onClick={clearDriveError}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (variant === 'policy' && policy) {
+    const isFolderReady = Boolean(policy.driveFolderId);
+    const statusLabel = isFolderReady
+      ? driveSessionActive
+        ? 'Drive live'
+        : 'Folder connected'
+      : driveSessionActive
+        ? 'Ready to create folder'
+        : drive.connected
+          ? 'Reconnect to create folder'
+          : 'Google Drive not connected';
+    const statusTone = isFolderReady
+      ? 'active'
+      : driveSessionActive
+        ? 'goal'
+        : 'muted';
+
+    return (
+      <div className={`drive-loan-card ${isFolderReady ? 'is-ready' : ''}`.trim()}>
+        <div className="drive-loan-top">
+          <div className="drive-loan-id">
+            <span className="drive-brand-tile" aria-hidden="true">
+              <GoogleDriveMark size={18} />
+            </span>
+            <div className="drive-loan-meta">
+              <div className="drive-loan-status-row">
+                <span className={`drive-status-dot is-${statusTone}`} aria-hidden="true" />
+                <span className="drive-loan-status-text">{statusLabel}</span>
+              </div>
+              <div
+                className="drive-breadcrumb"
+                title={`/${rootName}/Insurance/${policyFolderName}`}
+              >
+                <span className="drive-crumb-muted">{rootName}</span>
+                <ChevronRight size={11} className="drive-crumb-sep" aria-hidden="true" />
+                <span className="drive-crumb-muted">Insurance</span>
+                <ChevronRight size={11} className="drive-crumb-sep" aria-hidden="true" />
+                <span className="drive-crumb-leaf">{policyFolderName}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="drive-loan-actions">
+            {policyFolderUrl ? (
+              <a
+                href={policyFolderUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+              >
+                <ExternalLink size={13} /> Open in Drive
+              </a>
+            ) : isLiveFirestore && canWrite ? (
+              <Button
+                variant={driveSessionActive ? 'soft' : 'primary'}
+                size="sm"
+                disabled={driveBusy}
+                onClick={() => {
+                  clearDriveError();
+                  void connectGoogleDrive({ policyId: policy.id });
+                }}
+              >
+                {driveBusy ? (
+                  <>
+                    <Loader2 size={13} className="drive-spin" /> Setting up…
+                  </>
+                ) : driveSessionActive || drive.connected ? (
+                  <>
+                    <FolderPlus size={13} /> Create policy folder
                   </>
                 ) : (
                   <>
@@ -446,7 +566,7 @@ export function DriveConnectCard({
               </div>
               <div className="drive-tree-branch">
                 <span className="drive-tree-node">Insurance /</span>
-                <span className="drive-tree-hint">Policies, e-cards &amp; claims</span>
+                <span className="drive-tree-hint">Dedicated subfolder per insurance policy</span>
               </div>
               <div className="drive-tree-branch">
                 <span className="drive-tree-node">Investments /</span>

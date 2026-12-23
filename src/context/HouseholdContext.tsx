@@ -76,6 +76,7 @@ import {
   downloadDriveFileBlob,
   ensureHouseholdDriveFolders,
   ensureLoanDedicatedDriveFolder,
+  ensurePolicyDedicatedDriveFolder,
   ensureSubfolderPathInDrive,
   requestGoogleDriveAccess,
   shareDriveFolderPrivately,
@@ -87,6 +88,18 @@ import {
   buildLoanDriveFolderName,
   buildLoanDriveFolderPath,
 } from '../features/loans/loanDocuments';
+import {
+  buildPolicyDriveFolderName,
+  buildPolicyDriveFolderPath,
+} from '../features/insurance/policyDocuments';
+import {
+  clearAllPolicyDraftsFromStorage,
+  clearPolicyDraftFromStorage,
+  hasStoredPolicyDraft,
+  loadPolicyDraftFromStorage,
+  savePolicyDraftToStorage,
+  type PolicyFormDraft,
+} from '../features/insurance/policyDraft';
 import type {
   AuthMode,
   DocumentLink,
@@ -164,6 +177,7 @@ export interface UploadDocumentPayload {
   ownerLabelId: string;
   links: DocumentLink[];
   loanId?: string;
+  policyId?: string;
   checklistKey?: string;
   financialYear?: string;
   effectiveDate?: string;
@@ -228,7 +242,7 @@ interface HouseholdContextValue {
   driveStatusMessage: string;
   driveError: string;
   clearDriveError: () => void;
-  connectGoogleDrive: (options?: { loanId?: string }) => Promise<boolean>;
+  connectGoogleDrive: (options?: { loanId?: string; policyId?: string }) => Promise<boolean>;
   uploadDocumentWithDrive: (
     payload: UploadDocumentPayload
   ) => Promise<HouseholdDocument | null>;
@@ -239,6 +253,11 @@ interface HouseholdContextValue {
     metadataUpdates?: ReplaceDocumentMetadataUpdates
   ) => Promise<boolean>;
   loadDriveDocumentPreview: (docId: string) => Promise<string | null>;
+  // Encrypted localStorage Policy form draft helpers
+  hasPolicyDraft: boolean;
+  savePolicyDraft: (draft: PolicyFormDraft) => Promise<boolean>;
+  loadPolicyDraft: () => Promise<PolicyFormDraft | null>;
+  clearPolicyDraft: () => void;
   setupHouseholdVault: (passphrase: string) => Promise<boolean>;
   acknowledgeRecoveryKey: () => void;
   unlockVault: (
@@ -450,6 +469,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   const [driveBusy, setDriveBusy] = useState(false);
   const [driveStatusMessage, setDriveStatusMessage] = useState('');
   const [driveError, setDriveError] = useState('');
+  const [policyDraftRevision, setPolicyDraftRevision] = useState(0);
 
   const passkeySupported = useMemo(() => isWebAuthnPasskeySupported(), []);
   const householdPasskeys = useMemo(
@@ -1059,6 +1079,8 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   }, [activeHouseholdId, revokeAllBlobUrls]);
 
   const signOut = useCallback(() => {
+    clearAllPolicyDraftsFromStorage();
+    setPolicyDraftRevision((r) => r + 1);
     revokeAllBlobUrls();
     clearVaultMemory();
     setHeaderLoadedHouseholdId(null);
@@ -2585,7 +2607,12 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const persistDriveConfig = useCallback(
-    (updates: { rootFolderId: string; loansFolderId?: string; sharedCount?: number }) => {
+    (updates: {
+      rootFolderId: string;
+      loansFolderId?: string;
+      insuranceFolderId?: string;
+      sharedCount?: number;
+    }) => {
       const prevDrive = workspaceRef.current.household.drive;
       const maskedId =
         updates.rootFolderId.length > 8
@@ -2597,6 +2624,9 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         providerLabel: 'Google Drive (Connected)',
         rootFolderId: updates.rootFolderId,
         ...(updates.loansFolderId ? { loansFolderId: updates.loansFolderId } : {}),
+        ...(updates.insuranceFolderId
+          ? { insuranceFolderId: updates.insuranceFolderId }
+          : {}),
         rootFolderIdMasked: maskedId,
         sharedWithMemberCount:
           updates.sharedCount ?? prevDrive.sharedWithMemberCount,
@@ -2617,7 +2647,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
   );
 
   const connectGoogleDrive = useCallback(
-    async (options?: { loanId?: string }): Promise<boolean> => {
+    async (options?: { loanId?: string; policyId?: string }): Promise<boolean> => {
       setDriveError('');
       setDriveBusy(true);
       try {
@@ -2629,6 +2659,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
 
         let rootFolderId = hh.drive.rootFolderId;
         let loansFolderId = hh.drive.loansFolderId;
+        let insuranceFolderId = hh.drive.insuranceFolderId;
 
         if (options?.loanId) {
           const targetLoan = workspaceRef.current.loans.find(
@@ -2675,6 +2706,51 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        if (options?.policyId) {
+          const targetPolicy = workspaceRef.current.policies.find(
+            (p) => p.id === options.policyId
+          );
+          if (targetPolicy) {
+            setDriveStatusMessage(`Setting up folder for ${targetPolicy.policyName}…`);
+            const policyFolderName = buildPolicyDriveFolderName(targetPolicy);
+            const resolved = await ensurePolicyDedicatedDriveFolder(token, {
+              rootFolderName: rootName,
+              existingRootFolderId: rootFolderId,
+              existingInsuranceFolderId: insuranceFolderId,
+              existingPolicyFolderId: targetPolicy.driveFolderId,
+              policyFolderName,
+            });
+            rootFolderId = resolved.rootFolderId;
+            insuranceFolderId = resolved.insuranceFolderId;
+
+            if (
+              canWrite &&
+              (targetPolicy.driveFolderId !== resolved.policyFolderId ||
+                targetPolicy.driveFolderName !== policyFolderName)
+            ) {
+              const updatedPolicy: InsurancePolicy = {
+                ...targetPolicy,
+                driveFolderId: resolved.policyFolderId,
+                driveFolderName: policyFolderName,
+                updatedAt: todayISO(),
+                updatedBy: actorName,
+              };
+              setWorkspace((curr) => ({
+                ...curr,
+                policies: curr.policies.map((p) =>
+                  p.id === targetPolicy.id ? updatedPolicy : p
+                ),
+              }));
+              if (activeHouseholdId) {
+                runPersist(
+                  savePolicyDoc(activeHouseholdId, updatedPolicy, vaultKeyRef.current),
+                  'Failed to save policy Drive folder reference.'
+                );
+              }
+            }
+          }
+        }
+
         if (!rootFolderId || !loansFolderId) {
           setDriveStatusMessage(`Setting up /${rootName} in Google Drive…`);
           const ensured = await ensureHouseholdDriveFolders(token, {
@@ -2712,7 +2788,12 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        persistDriveConfig({ rootFolderId, loansFolderId, sharedCount });
+        persistDriveConfig({
+          rootFolderId,
+          loansFolderId,
+          insuranceFolderId,
+          sharedCount,
+        });
         return true;
       } catch (err: unknown) {
         driveSessionRef.current = null;
@@ -2758,9 +2839,20 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
           ? workspaceRef.current.loans.find((l) => l.id === inferredLoanId)
           : undefined;
 
+        const inferredPolicyId =
+          payload.policyId ??
+          (payload.links.length === 1 && payload.links[0].entityType === 'insurance'
+            ? payload.links[0].entityId
+            : undefined);
+        const linkedPolicy = !linkedLoan && inferredPolicyId
+          ? workspaceRef.current.policies.find((p) => p.id === inferredPolicyId)
+          : undefined;
+
         const targetFolderPath = linkedLoan
           ? buildLoanDriveFolderPath(rootName, linkedLoan)
-          : payload.driveFolder;
+          : linkedPolicy
+            ? buildPolicyDriveFolderPath(rootName, linkedPolicy)
+            : payload.driveFolder;
 
         if (isLiveFirestore) {
           if (!firebaseUserRef.current) {
@@ -2808,6 +2900,45 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
                 runPersist(
                   saveLoanDoc(activeHouseholdId, updatedLoan, vaultKeyRef.current),
                   'Failed to save loan Drive folder reference.'
+                );
+              }
+            }
+          } else if (linkedPolicy) {
+            setDriveStatusMessage(`Preparing folder for ${linkedPolicy.policyName}…`);
+            const policyFolderName = buildPolicyDriveFolderName(linkedPolicy);
+            const resolved = await ensurePolicyDedicatedDriveFolder(token, {
+              rootFolderName: rootName,
+              existingRootFolderId: hh.drive.rootFolderId,
+              existingInsuranceFolderId: hh.drive.insuranceFolderId,
+              existingPolicyFolderId: linkedPolicy.driveFolderId,
+              policyFolderName,
+            });
+            targetFolderId = resolved.policyFolderId;
+            persistDriveConfig({
+              rootFolderId: resolved.rootFolderId,
+              insuranceFolderId: resolved.insuranceFolderId,
+            });
+            if (
+              linkedPolicy.driveFolderId !== resolved.policyFolderId ||
+              linkedPolicy.driveFolderName !== policyFolderName
+            ) {
+              const updatedPolicy: InsurancePolicy = {
+                ...linkedPolicy,
+                driveFolderId: resolved.policyFolderId,
+                driveFolderName: policyFolderName,
+                updatedAt: todayISO(),
+                updatedBy: actorName,
+              };
+              setWorkspace((curr) => ({
+                ...curr,
+                policies: curr.policies.map((p) =>
+                  p.id === linkedPolicy.id ? updatedPolicy : p
+                ),
+              }));
+              if (activeHouseholdId) {
+                runPersist(
+                  savePolicyDoc(activeHouseholdId, updatedPolicy, vaultKeyRef.current),
+                  'Failed to save policy Drive folder reference.'
                 );
               }
             }
@@ -2959,6 +3090,12 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
             const linkedLoan = loanLink
               ? workspaceRef.current.loans.find((l) => l.id === loanLink.entityId)
               : undefined;
+            const policyLink = !linkedLoan
+              ? existing.links.find((l) => l.entityType === 'insurance')
+              : undefined;
+            const linkedPolicy = policyLink
+              ? workspaceRef.current.policies.find((p) => p.id === policyLink.entityId)
+              : undefined;
             if (linkedLoan) {
               setDriveStatusMessage(`Preparing folder for ${linkedLoan.name}…`);
               const loanFolderName = buildLoanDriveFolderName(linkedLoan);
@@ -2973,6 +3110,21 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
               persistDriveConfig({
                 rootFolderId: resolved.rootFolderId,
                 loansFolderId: resolved.loansFolderId,
+              });
+            } else if (linkedPolicy) {
+              setDriveStatusMessage(`Preparing folder for ${linkedPolicy.policyName}…`);
+              const policyFolderName = buildPolicyDriveFolderName(linkedPolicy);
+              const resolved = await ensurePolicyDedicatedDriveFolder(token, {
+                rootFolderName: rootName,
+                existingRootFolderId: hh.drive.rootFolderId,
+                existingInsuranceFolderId: hh.drive.insuranceFolderId,
+                existingPolicyFolderId: linkedPolicy.driveFolderId,
+                policyFolderName,
+              });
+              targetFolderId = resolved.policyFolderId;
+              persistDriveConfig({
+                rootFolderId: resolved.rootFolderId,
+                insuranceFolderId: resolved.insuranceFolderId,
               });
             } else {
               setDriveStatusMessage('Preparing Google Drive folder…');
@@ -3134,6 +3286,43 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     },
     [getValidDriveToken]
   );
+
+  // Encrypted localStorage Policy form draft helpers (scoped per household)
+  const draftHouseholdKey = activeHouseholdId || workspace.household.id;
+
+  const hasPolicyDraft = useMemo(() => {
+    void policyDraftRevision;
+    return hasStoredPolicyDraft(draftHouseholdKey);
+  }, [draftHouseholdKey, policyDraftRevision]);
+
+  const savePolicyDraft = useCallback(
+    async (draft: PolicyFormDraft): Promise<boolean> => {
+      const ok = await savePolicyDraftToStorage({
+        householdId: draftHouseholdKey,
+        draft,
+        dek: vaultKeyRef.current,
+        allowPlaintextPreview: !isLiveFirestore,
+      });
+      if (ok) {
+        setPolicyDraftRevision((r) => r + 1);
+      }
+      return ok;
+    },
+    [draftHouseholdKey, isLiveFirestore]
+  );
+
+  const loadPolicyDraft = useCallback(async (): Promise<PolicyFormDraft | null> => {
+    return loadPolicyDraftFromStorage({
+      householdId: draftHouseholdKey,
+      dek: vaultKeyRef.current,
+      allowPlaintextPreview: !isLiveFirestore,
+    });
+  }, [draftHouseholdKey, isLiveFirestore]);
+
+  const clearPolicyDraft = useCallback(() => {
+    clearPolicyDraftFromStorage(draftHouseholdKey);
+    setPolicyDraftRevision((r) => r + 1);
+  }, [draftHouseholdKey]);
 
   // Reminders
   const addReminder = useCallback(
@@ -3333,6 +3522,10 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     uploadDocumentWithDrive,
     replaceDocumentFileWithDrive,
     loadDriveDocumentPreview,
+    hasPolicyDraft,
+    savePolicyDraft,
+    loadPolicyDraft,
+    clearPolicyDraft,
     setupHouseholdVault,
     acknowledgeRecoveryKey,
     unlockVault,

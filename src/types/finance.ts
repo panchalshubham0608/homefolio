@@ -62,6 +62,7 @@ export interface GoogleDriveConfig {
   rootFolderName: string;
   rootFolderId?: string;
   loansFolderId?: string;
+  insuranceFolderId?: string;
   rootFolderIdMasked: string;
   scope: 'drive.file';
   sharedWithMemberCount: number;
@@ -226,6 +227,14 @@ export type InsuranceType =
   | 'home'
   | 'other';
 
+export type LifePlanSubType =
+  | 'pure_term'
+  | 'loan_linked'
+  | 'employer_group'
+  | 'endowment_whole_life';
+
+export type CoverStructure = 'level' | 'reducing';
+
 export type PremiumFrequency =
   | 'monthly'
   | 'quarterly'
@@ -233,6 +242,18 @@ export type PremiumFrequency =
   | 'annual'
   | 'single'
   | 'employer_paid';
+
+export interface PolicyNominee {
+  name: string;
+  relationship: string;
+  sharePercent: number;
+  appointeeName?: string;
+}
+
+export interface PolicyLoanCoverage {
+  loanId: string;
+  sharePercent: number;
+}
 
 export interface PolicyContact {
   label: string;
@@ -252,22 +273,34 @@ export interface InsurancePolicy extends AuditMeta {
   provider: string;
   policyName: string;
   type: InsuranceType;
+  lifeSubType?: LifePlanSubType;
   isEmployerProvided: boolean;
   employerName?: string;
-  policyNumber: string; // Masked by default in UI
+  policyNumber: string; // Masked by default in UI (Master policy no. for group/credit-life)
+  memberId?: string; // Certificate of Insurance (COI) / Member ID (masked by default in UI)
   ownerLabelId: string;
+  ownerMemberUids?: string[]; // Active household member UIDs for life assured / insured members
   insuredPeople: string[];
-  nominees: string[];
+  nominees: string[]; // Formatted summary strings for Emergency Guide & legacy views
+  nomineeDetails?: PolicyNominee[]; // Structured nominees with relationship, share %, appointee
+  mwpActEndorsed?: boolean; // Married Women's Property Act endorsement
   sumAssured: number;
+  coverStructure?: CoverStructure; // Level (fixed) vs Reducing cover (loan-linked)
   sumAssuredNote?: string;
   isAcceleratedBenefit: boolean; // Explicit flag to prevent double counting
+  riders?: string[];
   premium: number;
   frequency: PremiumFrequency;
+  premiumFinancedInLoan?: boolean;
+  premiumPaidUntilDate?: string; // Premium Payment Term (PPT) end date for limited-pay plans
   premiumDueDate?: string;
   startDate: string;
   expiryDate: string;
   linkedLoanIds: string[];
+  loanCoverages?: PolicyLoanCoverage[]; // Share % of each linked loan covered
   assignmentNotes?: string;
+  driveFolderId?: string; // Dedicated Google Drive folder ID under /<root>/Insurance/
+  driveFolderName?: string;
   claimInstructions?: string;
   coverageHighlights: string[];
   exclusionsAndWaiting?: string;
@@ -335,6 +368,7 @@ export interface InvestmentSnapshot {
 
 export type DocumentCategory =
   | 'policy_document'
+  | 'premium_receipt'
   | 'sanction_letter'
   | 'loan_statement'
   | 'interest_certificate'

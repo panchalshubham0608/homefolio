@@ -11,7 +11,13 @@ import {
 import { useHousehold } from '../../context/HouseholdContext';
 import { LOAN_EVENT_LABELS } from '../../data/labels';
 import type { Loan, LoanEventType } from '../../types/finance';
-import { formatDate, formatFileSize, formatINR, todayISO } from '../../utils/format';
+import {
+  formatDate,
+  formatFileSize,
+  formatINR,
+  formatPercent,
+  todayISO,
+} from '../../utils/format';
 import { estimateCurrentLoanBalance } from '../../utils/loanEstimate';
 import {
   isValidISODate,
@@ -149,7 +155,7 @@ export function LoanEventModal({
     const dateLabel = formatDate(date);
     let base: string;
     if (eventType === 'rate_revision' && parsedRate !== undefined) {
-      base = `${loan.name} — Rate change to ${parsedRate}% (${dateLabel})`;
+      base = `${loan.name} — Rate change to ${formatPercent(parsedRate, 2)} (${dateLabel})`;
     } else if (eventType === 'prepayment' && parsedAmount > 0) {
       base = `${loan.name} — Prepayment proof ${formatINR(parsedAmount, true)} (${dateLabel})`;
     } else if (eventType === 'emi_recorded') {

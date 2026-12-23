@@ -249,27 +249,54 @@ export const LOAN_MUST_HAVE_DOCS: Record<LoanType, readonly LoanMustHaveDocSpec[
   ],
 };
 
-/**
- * Produces a clean, filesystem- & Google-Drive-safe folder name for an individual loan.
- */
-export function buildLoanDriveFolderName(loan: Pick<Loan, 'name' | 'driveFolderName'>): string {
-  const source = (loan.driveFolderName || loan.name || 'Loan').trim();
-  const sanitized = source
+function sanitizeDriveFolderSegment(raw: string, maxLen: number): string {
+  return raw
+    .trim()
     .replace(/[\\/:*?"<>|]+/g, ' - ')
     .replace(/\s+/g, ' ')
     .replace(/^[-\s]+|[-\s]+$/g, '')
-    .slice(0, 80)
+    .slice(0, maxLen)
     .replace(/[-\s]+$/g, '');
-  return sanitized || 'Loan';
+}
+
+/**
+ * Extracts a short, deterministic alphanumeric tag (up to 8 chars) from an entity's
+ * CSPRNG UUID `id` so two records with identical titles never collide in Google Drive.
+ */
+export function extractShortDriveIdSuffix(id?: string): string {
+  if (!id) return '';
+  const withoutPrefix = id.trim().toLowerCase().replace(/^(?:pol|loan)[_-]+/, '');
+  const cleaned = withoutPrefix.replace(/[^a-z0-9]+/g, '');
+  if (!cleaned) return '';
+  return cleaned.slice(-8);
+}
+
+/**
+ * Produces a clean, collision-free, Google-Drive-safe folder name for an individual loan.
+ * Preserves any already-locked `driveFolderName` verbatim for backward compatibility,
+ * and appends a short ID tag `[xxxxxxxx]` when generating a folder name from `loan.name`.
+ */
+export function buildLoanDriveFolderName(
+  loan: Pick<Loan, 'name' | 'driveFolderName'> & { id?: string }
+): string {
+  if (loan.driveFolderName && loan.driveFolderName.trim()) {
+    const locked = sanitizeDriveFolderSegment(loan.driveFolderName, 80);
+    if (locked) return locked;
+  }
+  const suffix = extractShortDriveIdSuffix(loan.id);
+  const tag = suffix ? ` [${suffix}]` : '';
+  const maxBaseLen = Math.max(16, 80 - tag.length);
+  const base = sanitizeDriveFolderSegment(loan.name || 'Loan', maxBaseLen) || 'Loan';
+  return `${base}${tag}`;
 }
 
 /**
  * Returns the full logical Drive folder path for a loan inside the household's core Drive folder.
- * Example: `/Homefolio Vault/Loans/SBI Home Loan - Indiranagar 3BHK`
+ * Example: `/Homefolio Vault/Loans/SBI Home Loan - Indiranagar 3BHK [7b3dcb6d]`
  */
 export function buildLoanDriveFolderPath(
   rootFolderName: string,
-  loan: Pick<Loan, 'name' | 'driveFolderName'>
+  loan: Pick<Loan, 'name' | 'driveFolderName'> & { id?: string }
 ): string {
   const root = (rootFolderName || 'Homefolio Vault').replace(/^\/+|\/+$/g, '');
   return `/${root}/Loans/${buildLoanDriveFolderName(loan)}`;
@@ -279,7 +306,11 @@ export function buildLoanDriveFolderPath(
  * Returns true for document categories organized per Indian Financial Year (Apr–Mar).
  */
 export function isFinancialYearTrackedCategory(category: DocumentCategory): boolean {
-  return category === 'interest_certificate' || category === 'loan_statement';
+  return (
+    category === 'interest_certificate' ||
+    category === 'loan_statement' ||
+    category === 'premium_receipt'
+  );
 }
 
 /**

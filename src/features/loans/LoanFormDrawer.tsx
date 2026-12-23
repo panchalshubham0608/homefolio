@@ -524,7 +524,7 @@ export function LoanFormDrawer({
       setError('');
       setEmi(String(est));
       setEmiEstimateHint(
-        `Estimated from ${formatINR(basePrincipal, true)} @ ${rateNum}% over ${formatTenure(derivedMonths)} — adjust to match your bank statement.`
+        `Estimated from ${formatINR(basePrincipal, true)} @ ${formatPercent(rateNum, 2)} over ${formatTenure(derivedMonths)} — adjust to match your bank statement.`
       );
     }
   };
@@ -680,7 +680,7 @@ export function LoanFormDrawer({
           <div className="loan-preview-metric-label">Interest rate</div>
           <div className="loan-preview-metric-val">
             {isValidInterestRate(rateNum)
-              ? `${rateNum}% (${RATE_TYPE_LABELS[rateType]})`
+              ? `${formatPercent(rateNum, 2)} (${RATE_TYPE_LABELS[rateType]})`
               : '—'}
           </div>
         </div>
@@ -1177,7 +1177,7 @@ export function LoanFormDrawer({
                         labelRight={
                           isValidInterestRate(rateNum) ? (
                             <span className="loan-live-readout tabular-nums">
-                              {rateNum}% p.a.
+                              {formatPercent(rateNum, 2)} p.a.
                             </span>
                           ) : undefined
                         }
@@ -1552,7 +1552,7 @@ export function LoanFormDrawer({
                       <dt>Interest rate</dt>
                       <dd className="tabular-nums">
                         {isValidInterestRate(rateNum)
-                          ? `${rateNum}% p.a. · ${RATE_TYPE_LABELS[rateType]}`
+                          ? `${formatPercent(rateNum, 2)} p.a. · ${RATE_TYPE_LABELS[rateType]}`
                           : '—'}
                       </dd>
                     </div>

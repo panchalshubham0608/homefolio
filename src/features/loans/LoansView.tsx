@@ -681,7 +681,7 @@ export function LoansView({ selectedId, onNavigate }: LoansViewProps) {
                     <div className="loan-modern-metric">
                       <span className="loan-metric-label">Interest rate</span>
                       <span className="loan-metric-val">
-                        {loan.interestRate}%{' '}
+                        {formatPercent(loan.interestRate, 2)}{' '}
                         <span className="loan-metric-sub">
                           {RATE_TYPE_LABELS[loan.rateType]}
                         </span>

@@ -204,6 +204,30 @@ const INSTITUTION_RULES: ReadonlyArray<InstitutionPatternRule> = [
     softBg: '#feeeee',
     borderColor: '#f6b8bd',
   },
+  {
+    id: 'maxlife',
+    shortName: 'Axis Max Life',
+    patterns: [/max\s+life/i, /axis\s+max/i],
+    brandColor: '#0b4a99',
+    softBg: '#edf4fc',
+    borderColor: '#bad3f2',
+  },
+  {
+    id: 'adityabirla',
+    shortName: 'ABSLI',
+    patterns: [/aditya\s+birla/i, /\babsli\b/i, /sun\s+life/i],
+    brandColor: '#b91c1c',
+    softBg: '#fef2f2',
+    borderColor: '#fecaca',
+  },
+  {
+    id: 'pnbmetlife',
+    shortName: 'PNB MetLife',
+    patterns: [/metlife/i],
+    brandColor: '#0072bc',
+    softBg: '#edf6fc',
+    borderColor: '#b7dbf4',
+  },
 ];
 
 function hashString(input: string): number {

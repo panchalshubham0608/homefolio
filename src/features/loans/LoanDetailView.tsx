@@ -218,7 +218,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
     const dateLabel = formatDate(evt.date);
     const proofTitle =
       evt.eventType === 'rate_revision' && evt.interestRateAfter !== undefined
-        ? `${loan.name} — Rate change to ${evt.interestRateAfter}% (${dateLabel})`
+        ? `${loan.name} — Rate change to ${formatPercent(evt.interestRateAfter, 2)} (${dateLabel})`
         : evt.eventType === 'prepayment' && evt.amount > 0
           ? `${loan.name} — Prepayment proof ${formatINR(evt.amount, true)} (${dateLabel})`
           : evt.eventType === 'emi_recorded'
@@ -433,7 +433,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
           <div className="loan-detail-dock-cell">
             <span className="loan-detail-dock-label">Interest rate</span>
             <span className="loan-detail-dock-val tabular-nums">
-              {loan.interestRate}% p.a.
+              {formatPercent(loan.interestRate, 2)} p.a.
             </span>
             <span className="loan-detail-dock-sub">
               {RATE_TYPE_LABELS[loan.rateType]} rate
@@ -506,7 +506,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
       {estimate.negativeAmortization ? (
         <NoticeBanner tone="warn">
           Monthly EMI ({formatINR(loan.emi)}) is at or below monthly interest at{' '}
-          {estimate.effectiveRate}% p.a., so automatic paydown is paused. Sync with your
+          {formatPercent(estimate.effectiveRate, 2)} p.a., so automatic paydown is paused. Sync with your
           bank statement via <strong>Update balance</strong>.
         </NoticeBanner>
       ) : estimate.isEstimated ? (
@@ -833,7 +833,7 @@ export function LoanDetailView({ loan, onNavigate }: LoanDetailViewProps) {
                               ) : null}
                               {evt.interestRateAfter !== undefined ? (
                                 <span className="loan-event-rate-pill tabular-nums">
-                                  Rate → {evt.interestRateAfter}%
+                                  Rate → {formatPercent(evt.interestRateAfter, 2)}
                                 </span>
                               ) : null}
                             </div>

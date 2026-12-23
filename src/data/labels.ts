@@ -1,8 +1,10 @@
 import type {
   AssetClass,
   ContributionFrequency,
+  CoverStructure,
   DocumentCategory,
   InsuranceType,
+  LifePlanSubType,
   LoanEventType,
   LoanType,
   MemberRole,
@@ -63,6 +65,34 @@ export const PREMIUM_FREQUENCY_LABELS: Record<PremiumFrequency, string> = {
   employer_paid: 'Employer-paid',
 };
 
+export const LIFE_SUBTYPE_LABELS: Record<LifePlanSubType, string> = {
+  pure_term: 'Pure Term Life',
+  loan_linked: 'Loan-Linked Credit Life',
+  employer_group: 'Employer Group Life',
+  endowment_whole_life: 'Endowment / Whole Life',
+};
+
+export const COVER_STRUCTURE_LABELS: Record<CoverStructure, string> = {
+  level: 'Level (Fixed Cover)',
+  reducing: 'Reducing Cover',
+};
+
+export const LIFE_RIDER_OPTIONS = [
+  'Accidental Death Benefit',
+  'Critical Illness',
+  'Terminal Illness',
+  'Waiver of Premium',
+  'Permanent Disability',
+] as const;
+
+export const NOMINEE_RELATIONSHIP_OPTIONS = [
+  'Spouse',
+  'Child',
+  'Parent',
+  'Sibling',
+  'Other',
+] as const;
+
 export const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
   mutual_fund: 'Mutual Funds',
   stocks_etf: 'Stocks & ETFs',
@@ -97,6 +127,7 @@ export const CONTRIBUTION_FREQ_LABELS: Record<ContributionFrequency, string> = {
 
 export const DOCUMENT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
   policy_document: 'Policy Document',
+  premium_receipt: 'Premium Receipt',
   sanction_letter: 'Sanction Letter',
   loan_statement: 'Loan Statement',
   interest_certificate: 'Interest Certificate',

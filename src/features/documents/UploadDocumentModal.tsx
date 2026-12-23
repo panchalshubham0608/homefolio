@@ -35,6 +35,9 @@ export interface UploadDocumentPreset {
   loanId?: string;
   loanName?: string;
   loanStartDate?: string;
+  policyId?: string;
+  policyName?: string;
+  policyStartDate?: string;
   title?: string;
   category?: DocumentCategory;
   issuer?: string;
@@ -72,13 +75,19 @@ export function UploadDocumentModal({
   } = useHousehold();
 
   const isLoanUpload = Boolean(preset?.loanId);
+  const isPolicyUpload = Boolean(preset?.policyId);
+  const isScopedUpload = isLoanUpload || isPolicyUpload;
   const rootName = workspace.household.drive.rootFolderName.trim() || 'Homefolio Vault';
   const targetLoan = preset?.loanId
     ? workspace.loans.find((l) => l.id === preset.loanId)
     : undefined;
   const resolvedLoanName = preset?.loanName ?? targetLoan?.name;
+  const targetPolicy = preset?.policyId
+    ? workspace.policies.find((p) => p.id === preset.policyId)
+    : undefined;
+  const resolvedPolicyName = preset?.policyName ?? targetPolicy?.policyName;
 
-  // Non-loan uploads use general household Drive folders (loans always upload per loan account)
+  // Non-loan uploads use general household Drive folders (loans & policies upload per dedicated account folder)
   const generalFolders = DRIVE_FOLDERS.filter(
     (folder) => !folder.endsWith('/Loans')
   ).map((folder) => {
@@ -92,8 +101,13 @@ export function UploadDocumentModal({
 
   const buildAutoFyTitle = (cat: DocumentCategory, fy: string) => {
     const label =
-      cat === 'interest_certificate' ? 'Interest Certificate' : 'Loan Statement';
-    return `${resolvedLoanName ? `${resolvedLoanName} — ` : ''}${label} (${formatFinancialYearLabel(fy)})`;
+      cat === 'interest_certificate'
+        ? 'Interest Certificate'
+        : cat === 'premium_receipt'
+          ? 'Premium Receipt'
+          : 'Loan Statement';
+    const subject = isPolicyUpload ? resolvedPolicyName : resolvedLoanName;
+    return `${subject ? `${subject} — ` : ''}${label} (${formatFinancialYearLabel(fy)})`;
   };
 
   const [dragging, setDragging] = useState(false);
@@ -118,7 +132,11 @@ export function UploadDocumentModal({
   const [effectiveDate, setEffectiveDate] = useState(preset?.effectiveDate ?? '');
   const [expiryDate, setExpiryDate] = useState('');
   const [links, setLinks] = useState<DocumentLink[]>(() =>
-    preset?.loanId ? [{ entityType: 'loan', entityId: preset.loanId }] : []
+    preset?.loanId
+      ? [{ entityType: 'loan', entityId: preset.loanId }]
+      : preset?.policyId
+        ? [{ entityType: 'insurance', entityId: preset.policyId }]
+        : []
   );
   const [notes, setNotes] = useState(preset?.notes ?? '');
   const [error, setError] = useState('');
@@ -127,26 +145,58 @@ export function UploadDocumentModal({
 
   const fyOptions = useMemo(() => {
     const base = buildFinancialYearOptions(
-      targetLoan?.startDate ?? preset?.loanStartDate
+      targetLoan?.startDate ??
+        preset?.loanStartDate ??
+        targetPolicy?.startDate ??
+        preset?.policyStartDate
     );
     return base.includes(financialYear) ? base : [financialYear, ...base];
-  }, [targetLoan?.startDate, preset?.loanStartDate, financialYear]);
+  }, [
+    targetLoan?.startDate,
+    preset?.loanStartDate,
+    targetPolicy?.startDate,
+    preset?.policyStartDate,
+    financialYear,
+  ]);
 
-  // Detect if this loan already has a same-category document for the selected financial year
+  // Detect if this loan or policy already has a same-category document for the selected financial year
   const existingSameFyDoc = useMemo(() => {
-    if (!isFyTrackedDoc || !preset?.loanId || !financialYear) return null;
-    const expectedSlotKey =
-      category === 'interest_certificate' ? 'interest_certificate' : 'latest_statement';
-    const matches = workspace.documents
-      .filter(
-        (d) =>
-          (d.category === category || d.checklistKey === expectedSlotKey) &&
-          d.links.some((l) => l.entityType === 'loan' && l.entityId === preset.loanId) &&
-          resolveDocumentFinancialYear(d) === financialYear
-      )
-      .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
-    return matches[0] ?? null;
-  }, [isFyTrackedDoc, category, preset?.loanId, financialYear, workspace.documents]);
+    if (!isFyTrackedDoc || !financialYear) return null;
+    if (preset?.loanId) {
+      const expectedSlotKey =
+        category === 'interest_certificate' ? 'interest_certificate' : 'latest_statement';
+      const matches = workspace.documents
+        .filter(
+          (d) =>
+            (d.category === category || d.checklistKey === expectedSlotKey) &&
+            d.links.some((l) => l.entityType === 'loan' && l.entityId === preset.loanId) &&
+            resolveDocumentFinancialYear(d) === financialYear
+        )
+        .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+      return matches[0] ?? null;
+    }
+    if (preset?.policyId && category === 'premium_receipt') {
+      const matches = workspace.documents
+        .filter(
+          (d) =>
+            (d.category === 'premium_receipt' || d.checklistKey === 'premium_receipt') &&
+            d.links.some(
+              (l) => l.entityType === 'insurance' && l.entityId === preset.policyId
+            ) &&
+            resolveDocumentFinancialYear(d) === financialYear
+        )
+        .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+      return matches[0] ?? null;
+    }
+    return null;
+  }, [
+    isFyTrackedDoc,
+    category,
+    preset?.loanId,
+    preset?.policyId,
+    financialYear,
+    workspace.documents,
+  ]);
 
   const willReplaceExistingFy = Boolean(existingSameFyDoc && fyConflictMode === 'replace');
 
@@ -239,14 +289,18 @@ export function UploadDocumentModal({
 
     const finalLinks: DocumentLink[] = preset?.loanId
       ? [{ entityType: 'loan', entityId: preset.loanId }]
-      : links.filter((l) => l.entityType !== 'loan');
+      : preset?.policyId
+        ? [{ entityType: 'insurance', entityId: preset.policyId }]
+        : links.filter((l) => l.entityType !== 'loan');
 
     const resolvedChecklistKey =
       category === 'interest_certificate'
         ? 'interest_certificate'
         : category === 'loan_statement'
           ? 'latest_statement'
-          : preset?.checklistKey;
+          : category === 'premium_receipt'
+            ? 'premium_receipt'
+            : preset?.checklistKey;
 
     if (existingSameFyDoc && fyConflictMode === 'replace') {
       const replaced = await replaceDocumentFileWithDrive(
@@ -282,6 +336,7 @@ export function UploadDocumentModal({
       ownerLabelId,
       links: finalLinks,
       loanId: preset?.loanId,
+      policyId: preset?.policyId,
       checklistKey: resolvedChecklistKey,
       financialYear: isFyTrackedDoc ? financialYear : undefined,
       effectiveDate: effectiveDate || undefined,
@@ -303,11 +358,19 @@ export function UploadDocumentModal({
     <Drawer
       open={open}
       onClose={onClose}
-      title={isLoanUpload ? 'Upload Loan Document' : 'Upload Document'}
+      title={
+        isLoanUpload
+          ? 'Upload Loan Document'
+          : isPolicyUpload
+            ? 'Upload Policy Document'
+            : 'Upload Document'
+      }
       subtitle={
         resolvedLoanName
           ? `${resolvedLoanName} · Stored in dedicated Google Drive folder`
-          : 'Stored in Google Drive · Metadata encrypted in Homefolio'
+          : resolvedPolicyName
+            ? `${resolvedPolicyName} · Stored in dedicated Google Drive folder`
+            : 'Stored in Google Drive · Metadata encrypted in Homefolio'
       }
       footer={
         <>
@@ -383,7 +446,11 @@ export function UploadDocumentModal({
                 onClick={() => {
                   clearDriveError();
                   void connectGoogleDrive(
-                    preset?.loanId ? { loanId: preset.loanId } : undefined
+                    preset?.loanId
+                      ? { loanId: preset.loanId }
+                      : preset?.policyId
+                        ? { policyId: preset.policyId }
+                        : undefined
                   );
                 }}
               >
@@ -472,7 +539,9 @@ export function UploadDocumentModal({
           placeholder={
             isLoanUpload
               ? 'e.g. Sanction Letter or Interest Certificate (FY 2026–27)'
-              : 'e.g. HDFC Ergo Policy Bond — FY26'
+              : isPolicyUpload
+                ? 'e.g. Policy Bond PDF or Premium Receipt (FY 2026–27)'
+                : 'e.g. HDFC Ergo Policy Bond — FY26'
           }
           value={title}
           onChange={(e) => {
@@ -516,7 +585,9 @@ export function UploadDocumentModal({
               <span className="text-muted" style={{ fontSize: '0.72rem' }}>
                 {category === 'interest_certificate'
                   ? 'One certificate per FY · replace provisional with final anytime'
-                  : 'One statement per FY · replace with latest statement anytime'}
+                  : category === 'premium_receipt'
+                    ? 'One receipt per FY · handy for Section 80C / 80D tax filing'
+                    : 'One statement per FY · replace with latest statement anytime'}
               </span>
             </div>
 
@@ -580,8 +651,8 @@ export function UploadDocumentModal({
           </div>
         ) : null}
 
-        <div className={isLoanUpload ? undefined : 'form-grid-2'}>
-          {!isLoanUpload ? (
+        <div className={isScopedUpload ? undefined : 'form-grid-2'}>
+          {!isScopedUpload ? (
             <SelectField
               id="doc-folder"
               label="Google Drive subfolder"
@@ -631,8 +702,8 @@ export function UploadDocumentModal({
           />
         </div>
 
-        {/* Non-loan uploads may optionally link to Insurance / Investments; loan docs always upload per loan account */}
-        {!isLoanUpload && hasLinkableRecords ? (
+        {/* General vault uploads may optionally link to Insurance / Investments; loan & policy pages upload straight to their dedicated folders */}
+        {!isScopedUpload && hasLinkableRecords ? (
           <div className="field">
             <span className="field-label">
               Link to insurance or investments ({links.length} selected)

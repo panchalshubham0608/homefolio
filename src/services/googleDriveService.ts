@@ -301,6 +301,64 @@ export async function ensureLoanDedicatedDriveFolder(
 }
 
 /**
+ * Ensures an individual insurance policy's dedicated subfolder exists inside
+ * `<Household Root Folder>/Insurance/<Policy Folder Name>`.
+ */
+export async function ensurePolicyDedicatedDriveFolder(
+  accessToken: string,
+  params: {
+    rootFolderName: string;
+    existingRootFolderId?: string;
+    existingInsuranceFolderId?: string;
+    existingPolicyFolderId?: string;
+    policyFolderName: string;
+  }
+): Promise<{
+  rootFolderId: string;
+  insuranceFolderId: string;
+  policyFolderId: string;
+  policyFolderUrl: string;
+}> {
+  let rootRef: DriveFolderRef | null = null;
+  if (params.existingRootFolderId) {
+    rootRef = await checkFolderExists(accessToken, params.existingRootFolderId);
+  }
+  if (!rootRef) {
+    rootRef = await ensureDriveFolder(accessToken, params.rootFolderName, 'root');
+  }
+
+  let insuranceRef: DriveFolderRef | null = null;
+  if (params.existingInsuranceFolderId) {
+    insuranceRef = await checkFolderExists(
+      accessToken,
+      params.existingInsuranceFolderId
+    );
+  }
+  if (!insuranceRef) {
+    insuranceRef = await ensureDriveFolder(accessToken, 'Insurance', rootRef.id);
+  }
+
+  let policyRef: DriveFolderRef | null = null;
+  if (params.existingPolicyFolderId) {
+    policyRef = await checkFolderExists(accessToken, params.existingPolicyFolderId);
+  }
+  if (!policyRef) {
+    policyRef = await ensureDriveFolder(
+      accessToken,
+      params.policyFolderName,
+      insuranceRef.id
+    );
+  }
+
+  return {
+    rootFolderId: rootRef.id,
+    insuranceFolderId: insuranceRef.id,
+    policyFolderId: policyRef.id,
+    policyFolderUrl: policyRef.webViewLink,
+  };
+}
+
+/**
  * Ensures a nested slash-delimited subfolder path (e.g. `/Homefolio Vault/Insurance`)
  * exists inside the household root folder and returns the leaf folder ID.
  */
