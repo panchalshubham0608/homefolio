@@ -231,7 +231,8 @@ export type LifePlanSubType =
   | 'pure_term'
   | 'loan_linked'
   | 'employer_group'
-  | 'endowment_whole_life';
+  | 'endowment_whole_life'
+  | 'home_insurance';
 
 export type CoverStructure = 'level' | 'reducing';
 

@@ -106,6 +106,17 @@ const POPULAR_LIFE_INSURERS = [
   'Kotak Life',
 ] as const;
 
+const POPULAR_HOME_INSURERS = [
+  'HDFC ERGO',
+  'SBI General',
+  'ICICI Lombard',
+  'Bajaj Allianz',
+  'Tata AIG',
+  'New India Assurance',
+  'Kotak General',
+  'IFFCO Tokio',
+] as const;
+
 const LIFE_SUBTYPE_CARDS: ReadonlyArray<{
   key: LifePlanSubType;
   label: string;
@@ -120,6 +131,11 @@ const LIFE_SUBTYPE_CARDS: ReadonlyArray<{
     key: 'loan_linked',
     label: 'Loan-Linked Credit Life',
     desc: 'RiNn Raksha / Credit Protect tied to a loan',
+  },
+  {
+    key: 'home_insurance',
+    label: 'Home Insurance',
+    desc: 'Property structure, fire, calamity & contents cover',
   },
   {
     key: 'employer_group',
@@ -180,11 +196,13 @@ function buildSuggestedPolicyName(
   const base =
     subType === 'loan_linked'
       ? 'Loan Cover'
-      : subType === 'employer_group'
-        ? 'Group Term Life'
-        : subType === 'endowment_whole_life'
-          ? 'Life Plan'
-          : 'Term Life';
+      : subType === 'home_insurance'
+        ? 'Home Insurance'
+        : subType === 'employer_group'
+          ? 'Group Term Life'
+          : subType === 'endowment_whole_life'
+            ? 'Life Plan'
+            : 'Term Life';
   const left = cleanProvider ? `${cleanProvider} ${base}` : base;
   return firstInsuredName ? `${left} — ${firstInsuredName}` : left;
 }
@@ -229,7 +247,8 @@ export function PolicyFormDrawer({
     Boolean(editingPolicy) &&
     editingPolicy!.type !== 'life' &&
     editingPolicy!.type !== 'loan_linked' &&
-    editingPolicy!.type !== 'employer_group';
+    editingPolicy!.type !== 'employer_group' &&
+    editingPolicy!.type !== 'home';
 
   const [step, setStep] = useState<StepIndex>(0);
   const [highestVisited, setHighestVisited] = useState<StepIndex>(isEdit ? 3 : 0);
@@ -294,6 +313,7 @@ export function PolicyFormDrawer({
     editingPolicy?.premiumDueDate ?? ''
   );
   const [riders, setRiders] = useState<string[]>(editingPolicy?.riders ?? []);
+  const [customRiderInput, setCustomRiderInput] = useState('');
   const [isAcceleratedBenefit, setIsAcceleratedBenefit] = useState(
     editingPolicy?.isAcceleratedBenefit ?? false
   );
@@ -518,6 +538,7 @@ export function PolicyFormDrawer({
     setPremiumPaidUntilDate('');
     setPremiumDueDate('');
     setRiders([]);
+    setCustomRiderInput('');
     setIsAcceleratedBenefit(false);
     setLoanCoverages([]);
     setAssignmentNotes('');
@@ -538,6 +559,10 @@ export function PolicyFormDrawer({
       setType('loan_linked');
       setCoverStructure('reducing');
       if (!premium) setFrequency('single');
+    } else if (next === 'home_insurance') {
+      setType('home');
+      setCoverStructure('level');
+      if (frequency === 'employer_paid') setFrequency('single');
     } else if (next === 'employer_group') {
       setType('employer_group');
       setCoverStructure('level');
@@ -592,6 +617,10 @@ export function PolicyFormDrawer({
 
   const isEmployerGroup = lifeSubType === 'employer_group' || type === 'employer_group';
   const isLoanLinked = lifeSubType === 'loan_linked' || type === 'loan_linked';
+  const isHomeInsurance = lifeSubType === 'home_insurance' || type === 'home';
+  const suggestedInsurers = isHomeInsurance
+    ? POPULAR_HOME_INSURERS
+    : POPULAR_LIFE_INSURERS;
 
   const validateStep = (targetStep: StepIndex): string => {
     if (targetStep === 0) {
@@ -708,6 +737,26 @@ export function PolicyFormDrawer({
     );
   };
 
+  const handleAddCustomRider = () => {
+    const cleaned = customRiderInput.trim();
+    if (!cleaned) return;
+    markTouched();
+    setRiders((prev) =>
+      prev.some((r) => r.toLowerCase() === cleaned.toLowerCase())
+        ? prev
+        : [...prev, cleaned]
+    );
+    setCustomRiderInput('');
+  };
+
+  const customRiders = useMemo(
+    () =>
+      riders.filter(
+        (r) => !(LIFE_RIDER_OPTIONS as readonly string[]).includes(r)
+      ),
+    [riders]
+  );
+
   const toggleLoanCoverage = (loanId: string) => {
     markTouched();
     setLoanCoverages((prev) => {
@@ -798,11 +847,13 @@ export function PolicyFormDrawer({
 
     const resolvedType: InsuranceType = isEditingNonLife
       ? type
-      : lifeSubType === 'loan_linked'
-        ? 'loan_linked'
-        : lifeSubType === 'employer_group'
-          ? 'employer_group'
-          : 'life';
+      : lifeSubType === 'home_insurance'
+        ? 'home'
+        : lifeSubType === 'loan_linked'
+          ? 'loan_linked'
+          : lifeSubType === 'employer_group'
+            ? 'employer_group'
+            : 'life';
 
     const highlights: string[] = [
       ...(coverStructure === 'reducing' ? ['Reducing cover schedule'] : []),
@@ -834,7 +885,9 @@ export function PolicyFormDrawer({
       premium: premNum ?? 0,
       frequency,
       premiumFinancedInLoan:
-        isLoanLinked && frequency === 'single' ? premiumFinancedInLoan : undefined,
+        (isLoanLinked || isHomeInsurance) && frequency === 'single'
+          ? premiumFinancedInLoan
+          : undefined,
       premiumPaidUntilDate:
         frequency !== 'single' &&
         frequency !== 'employer_paid' &&
@@ -1033,7 +1086,13 @@ export function PolicyFormDrawer({
       onClose={onClose}
       size="wide"
       headerTone="hero"
-      title={isEdit ? 'Edit Insurance Policy' : 'Add Life Insurance Policy'}
+      title={
+        isEdit
+          ? 'Edit Insurance Policy'
+          : isHomeInsurance
+            ? 'Add Home Insurance Policy'
+            : 'Add Insurance Policy'
+      }
       subtitle={
         isEdit
           ? 'Update policy details, nominees, or loan coverage'
@@ -1134,8 +1193,8 @@ export function PolicyFormDrawer({
             <div className="form-stack">
               {!isEditingNonLife ? (
                 <div className="field">
-                  <span className="field-label">Life insurance plan type</span>
-                  <div className="pol-subtype-grid" role="radiogroup" aria-label="Life plan type">
+                  <span className="field-label">Insurance plan type</span>
+                  <div className="pol-subtype-grid" role="radiogroup" aria-label="Insurance plan type">
                     {LIFE_SUBTYPE_CARDS.map((card) => {
                       const selected = lifeSubType === card.key;
                       return (
@@ -1177,15 +1236,19 @@ export function PolicyFormDrawer({
                   id="pol-provider"
                   label="Insurer / provider"
                   required
-                  placeholder="e.g. SBI Life, HDFC Life, LIC"
+                  placeholder={
+                    isHomeInsurance
+                      ? 'e.g. HDFC ERGO, SBI General, ICICI Lombard'
+                      : 'e.g. SBI Life, HDFC Life, LIC'
+                  }
                   value={provider}
                   onChange={(e) => {
                     markTouched();
                     setProvider(e.target.value);
                   }}
                 />
-                <div className="pol-chip-row" aria-label="Popular life insurers">
-                  {POPULAR_LIFE_INSURERS.map((ins) => (
+                <div className="pol-chip-row" aria-label="Popular insurers">
+                  {suggestedInsurers.map((ins) => (
                     <button
                       key={ins}
                       type="button"
@@ -1429,7 +1492,7 @@ export function PolicyFormDrawer({
                 </SelectField>
               </div>
 
-              {isLoanLinked && frequency === 'single' ? (
+              {(isLoanLinked || isHomeInsurance) && frequency === 'single' ? (
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
@@ -1504,7 +1567,7 @@ export function PolicyFormDrawer({
                 </div>
               ) : null}
 
-              {/* Riders & Accelerated Benefit Flag */}
+              {/* Riders & Add-on Benefits */}
               <div className="field">
                 <span className="field-label">Riders &amp; add-on benefits (optional)</span>
                 <div className="pol-chip-row">
@@ -1522,6 +1585,44 @@ export function PolicyFormDrawer({
                       </button>
                     );
                   })}
+                  {customRiders.map((rider) => (
+                    <button
+                      key={rider}
+                      type="button"
+                      aria-pressed
+                      className="pol-quick-chip is-selected"
+                      onClick={() => toggleRider(rider)}
+                      title="Click to remove"
+                    >
+                      <Check size={12} /> {rider}
+                    </button>
+                  ))}
+                </div>
+                <div className="pol-custom-rider-row">
+                  <input
+                    type="text"
+                    className="field-input"
+                    placeholder="Add custom cover or rider (e.g. Child Education, Earthquake)"
+                    value={customRiderInput}
+                    maxLength={60}
+                    aria-label="Add custom benefit or rider"
+                    onChange={(e) => setCustomRiderInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomRider();
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="soft"
+                    size="sm"
+                    disabled={!customRiderInput.trim()}
+                    onClick={handleAddCustomRider}
+                  >
+                    <Plus size={13} /> Add
+                  </Button>
                 </div>
               </div>
 

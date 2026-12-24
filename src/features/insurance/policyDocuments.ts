@@ -105,6 +105,40 @@ const LIFE_EMPLOYER_DOCS: readonly PolicyMustHaveDocSpec[] = [
   },
 ];
 
+const HOME_INSURANCE_DOCS: readonly PolicyMustHaveDocSpec[] = [
+  {
+    key: 'policy_bond',
+    label: 'Home policy schedule & certificate',
+    hint: 'Structure & contents cover limits, perils & bank hypothecation',
+    category: 'policy_document',
+    fallbackCategories: ['policy_document'],
+  },
+  {
+    key: 'valuation_inventory',
+    label: 'Property valuation / contents inventory',
+    hint: 'Reconstruction estimate or itemized home contents schedule',
+    category: 'other',
+    titlePattern: /valuation|inventory|contents|structure|carpet|schedule/i,
+  },
+  {
+    key: 'premium_receipt',
+    label: 'Premium payment receipts',
+    hint: 'Single-premium or annual renewal receipts (by FY)',
+    category: 'premium_receipt',
+    fallbackCategories: ['premium_receipt'],
+    titlePattern: /premium\s*receipt|renewal\s*receipt|payment\s*receipt/i,
+    allowMultiple: true,
+    trackByFinancialYear: true,
+  },
+  {
+    key: 'claim_guide',
+    label: 'Claim & surveyor guide',
+    hint: 'Insurer claim desk, surveyor inspection & lender NOC steps',
+    category: 'claim_instructions',
+    fallbackCategories: ['claim_instructions'],
+  },
+];
+
 const GENERAL_POLICY_DOCS: readonly PolicyMustHaveDocSpec[] = [
   {
     key: 'policy_bond',
@@ -136,6 +170,7 @@ export function resolvePolicyLifeSubType(
   policy: Pick<InsurancePolicy, 'type' | 'lifeSubType' | 'isEmployerProvided' | 'linkedLoanIds'>
 ): LifePlanSubType | null {
   if (policy.lifeSubType) return policy.lifeSubType;
+  if (policy.type === 'home') return 'home_insurance';
   if (policy.type === 'loan_linked') return 'loan_linked';
   if (policy.type === 'employer_group' || policy.isEmployerProvided) {
     return 'employer_group';
@@ -150,6 +185,7 @@ export function getMustHaveDocsForPolicy(
   policy: Pick<InsurancePolicy, 'type' | 'lifeSubType' | 'isEmployerProvided' | 'linkedLoanIds'>
 ): readonly PolicyMustHaveDocSpec[] {
   const lifeSub = resolvePolicyLifeSubType(policy);
+  if (lifeSub === 'home_insurance') return HOME_INSURANCE_DOCS;
   if (lifeSub === 'loan_linked') return LIFE_LOAN_LINKED_DOCS;
   if (lifeSub === 'employer_group') return LIFE_EMPLOYER_DOCS;
   if (lifeSub === 'pure_term' || lifeSub === 'endowment_whole_life') {

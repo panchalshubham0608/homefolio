@@ -270,6 +270,20 @@
   color: var(--brand-ink);
 }
 
+.pol-custom-rider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.pol-custom-rider-row .field-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  font-size: 0.81rem;
+}
+
 .pol-member-pill {
   display: inline-flex;
   align-items: center;

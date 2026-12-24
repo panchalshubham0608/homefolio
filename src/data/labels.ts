@@ -70,6 +70,7 @@ export const LIFE_SUBTYPE_LABELS: Record<LifePlanSubType, string> = {
   loan_linked: 'Loan-Linked Credit Life',
   employer_group: 'Employer Group Life',
   endowment_whole_life: 'Endowment / Whole Life',
+  home_insurance: 'Home Insurance',
 };
 
 export const COVER_STRUCTURE_LABELS: Record<CoverStructure, string> = {
@@ -83,6 +84,13 @@ export const LIFE_RIDER_OPTIONS = [
   'Terminal Illness',
   'Waiver of Premium',
   'Permanent Disability',
+  'Temporary Total Disability',
+  'Job Loss / EMI Protection',
+  'Property Structural Cover',
+  'Fire & Natural Calamity Cover',
+  'Home Contents / Burglary Cover',
+  'Hospital Cash / Daily Allowance',
+  'Return of Premium',
 ] as const;
 
 export const NOMINEE_RELATIONSHIP_OPTIONS = [
