@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
-  Bell,
+  CheckSquare,
   Home,
   Landmark,
   LifeBuoy,
@@ -17,7 +17,7 @@ import {
 import { useHousehold } from '../../context/HouseholdContext';
 import { MEMBER_ROLE_LABELS } from '../../data/labels';
 import type { AppRoute } from '../../types/finance';
-import { getInitials, isExpiringWithinMonths } from '../../utils/format';
+import { daysUntil, getInitials, isExpiringWithinMonths } from '../../utils/format';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import './AppShell.css';
@@ -44,6 +44,7 @@ const ROUTE_TITLES: Record<AppRoute['page'], { title: string; subtitle: string }
   loans: { title: 'Loans', subtitle: 'Liabilities, EMI tracking & balance history' },
   insurance: { title: 'Insurance', subtitle: 'Personal, loan-linked & employer cover' },
   investments: { title: 'Investments', subtitle: 'Live stocks & household wealth portfolio' },
+  tasks: { title: 'Tasks', subtitle: 'Nominee updates, KYC checks, renewals & household to-dos' },
   documents: { title: 'Documents', subtitle: 'Private Google Drive household vault' },
   emergency: { title: 'Emergency Guide', subtitle: 'Authenticated read-only family reference' },
   settings: { title: 'Settings', subtitle: 'Household sharing, contacts, export & security' },
@@ -93,9 +94,13 @@ export function AppShell({
         p.status === 'active' &&
         isExpiringWithinMonths(p.expiryDate, workspace.household.settings.expiryWarningMonths)
     ).length;
-    const openReminders = workspace.reminders.filter((r) => r.status === 'open').length;
+    const openTasks = workspace.reminders.filter((r) => r.status === 'open');
+    const openReminders = openTasks.length;
+    const overdueTasks = openTasks.filter(
+      (r) => Boolean(r.dueDate) && daysUntil(r.dueDate) < 0
+    ).length;
     const pendingInvites = workspace.invites.filter((i) => i.status === 'pending').length;
-    return { activeLoans, expiringPolicies, openReminders, pendingInvites };
+    return { activeLoans, expiringPolicies, openReminders, overdueTasks, pendingInvites };
   }, [workspace]);
 
   const ownerMember = workspace.members.find((m) => m.role === 'owner');
@@ -120,7 +125,6 @@ export function AppShell({
       label: 'Home',
       shortLabel: 'Home',
       icon: Home,
-      badge: counts.openReminders || undefined,
     },
     {
       page: 'loans',
@@ -142,6 +146,14 @@ export function AppShell({
       icon: Shield,
       badge: counts.expiringPolicies || undefined,
       warn: counts.expiringPolicies > 0,
+    },
+    {
+      page: 'tasks',
+      label: 'Tasks',
+      shortLabel: 'Tasks',
+      icon: CheckSquare,
+      badge: counts.openReminders || undefined,
+      warn: counts.overdueTasks > 0,
     },
   ];
 
@@ -200,7 +212,13 @@ export function AppShell({
                 <span className="nav-item-label">{item.label}</span>
                 {item.badge !== undefined ? (
                   <span
-                    className={`nav-pill ${item.warn ? 'nav-pill-warn' : ''}`.trim()}
+                    className={`nav-pill ${
+                      item.warn
+                        ? 'nav-pill-warn'
+                        : item.page === 'tasks'
+                          ? 'nav-pill-brand'
+                          : ''
+                    }`.trim()}
                   >
                     {item.badge}
                   </span>
@@ -384,7 +402,7 @@ export function AppShell({
                       role="menuitem"
                       onClick={() => handleQuickAddClick('reminder')}
                     >
-                      <Bell size={16} /> New Reminder
+                      <CheckSquare size={16} /> New Task
                     </button>
                   </div>
                 ) : null}
@@ -448,7 +466,7 @@ export function AppShell({
         <main className="page-container">{children}</main>
       </div>
 
-      {/* Mobile Bottom Tab Bar — 4 Primary Modules */}
+      {/* Mobile Bottom Tab Bar — 5 Primary Modules */}
       <nav className="mobile-tabbar" aria-label="Mobile navigation">
         {primaryTabs.map((item) => {
           const Icon = item.icon;
@@ -463,7 +481,20 @@ export function AppShell({
             >
               <span className="mobile-tab-icon">
                 <Icon size={20} strokeWidth={active ? 2.2 : 1.85} />
-                {item.warn ? <span className="mobile-tab-dot" aria-hidden="true" /> : null}
+                {item.page === 'tasks' && item.badge !== undefined ? (
+                  <span
+                    className={`mobile-tab-badge tabular-nums ${
+                      item.warn ? 'is-warn' : ''
+                    }`.trim()}
+                    aria-label={`${item.badge} active ${
+                      item.badge === 1 ? 'task' : 'tasks'
+                    }`}
+                  >
+                    {item.badge > 9 ? '9+' : item.badge}
+                  </span>
+                ) : item.warn ? (
+                  <span className="mobile-tab-dot" aria-hidden="true" />
+                ) : null}
               </span>
               <span>{item.shortLabel}</span>
             </button>

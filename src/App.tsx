@@ -13,12 +13,12 @@ import {
 import { NoticeBanner } from './components/ui/NoticeBanner';
 import { SignInScreen } from './features/auth/SignInScreen';
 import { DashboardView } from './features/dashboard/DashboardView';
-import { ReminderFormModal } from './features/dashboard/ReminderFormModal';
 import { UploadDocumentModal } from './features/documents/UploadDocumentModal';
 import { PolicyFormDrawer } from './features/insurance/PolicyFormDrawer';
 import { InvestmentFormDrawer } from './features/investments/InvestmentFormDrawer';
 import { StockFormDrawer } from './features/investments/StockFormDrawer';
 import { LoanFormDrawer } from './features/loans/LoanFormDrawer';
+import { TaskFormModal } from './features/tasks/TaskFormModal';
 
 const OnboardingWizard = lazy(() =>
   import('./features/auth/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard }))
@@ -35,6 +35,11 @@ const InsuranceView = lazy(() =>
 const InvestmentsView = lazy(() =>
   import('./features/investments/InvestmentsView').then((m) => ({
     default: m.InvestmentsView,
+  }))
+);
+const TasksView = lazy(() =>
+  import('./features/tasks/TasksView').then((m) => ({
+    default: m.TasksView,
   }))
 );
 const DocumentsView = lazy(() =>
@@ -112,7 +117,6 @@ function HomefolioRouter() {
             <DashboardView
               onNavigate={navigate}
               onOpenShare={() => setShareOpen(true)}
-              onOpenAddReminder={() => setQuickAdd('reminder')}
               onQuickAdd={(action) => setQuickAdd(action)}
             />
           ) : null}
@@ -127,6 +131,10 @@ function HomefolioRouter() {
 
           {route.page === 'investments' ? (
             <InvestmentsView selectedId={route.id} onNavigate={navigate} />
+          ) : null}
+
+          {route.page === 'tasks' ? (
+            <TasksView selectedId={route.id} onNavigate={navigate} />
           ) : null}
 
           {route.page === 'documents' ? (
@@ -205,9 +213,10 @@ function HomefolioRouter() {
       ) : null}
 
       {quickAdd === 'reminder' ? (
-        <ReminderFormModal
+        <TaskFormModal
           open
           onClose={() => setQuickAdd(null)}
+          onSaved={(id) => navigate({ page: 'tasks', id })}
         />
       ) : null}
     </>

@@ -120,12 +120,17 @@ import type {
   PasskeyWrappedSlot,
   Reminder,
   StockLot,
+  TaskComment,
   VaultStatus,
 } from '../types/finance';
 import {
   computeStockPositionFromLots,
   DEFAULT_USD_INR_FALLBACK,
 } from '../features/investments/stockMath';
+import {
+  describeTaskChanges,
+  formatTaskChangeLog,
+} from '../features/tasks/taskActivity';
 import { todayISO } from '../utils/format';
 import { generateInviteCode, generateSecureId } from '../utils/validation';
 
@@ -371,8 +376,12 @@ interface HouseholdContextValue {
   ) => void;
   updateDocumentLinks: (id: string, links: DocumentLink[]) => void;
   deleteDocument: (id: string) => void;
-  // Reminders
+  // Reminders / Tasks
   addReminder: (input: NewReminderInput) => Reminder;
+  addReminders: (inputs: NewReminderInput[]) => Reminder[];
+  updateReminder: (id: string, input: Partial<NewReminderInput>) => void;
+  addTaskComment: (taskId: string, text: string) => void;
+  deleteTaskComment: (taskId: string, commentId: string) => void;
   toggleReminderComplete: (id: string) => void;
   deleteReminder: (id: string) => void;
   // Contacts
@@ -3526,7 +3535,7 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     setPolicyDraftRevision((r) => r + 1);
   }, [draftHouseholdKey]);
 
-  // Reminders
+  // Reminders / Tasks
   const addReminder = useCallback(
     (input: NewReminderInput): Reminder => {
       const today = todayISO();
@@ -3542,13 +3551,137 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         if (activeHouseholdId) {
           runPersist(
             saveReminderDoc(activeHouseholdId, reminder, vaultKeyRef.current),
-            'Failed to save reminder.'
+            'Failed to save task.'
           );
         }
       }
       return reminder;
     },
     [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const addReminders = useCallback(
+    (inputs: NewReminderInput[]): Reminder[] => {
+      if (!canWrite || inputs.length === 0) return [];
+      const today = todayISO();
+      const created: Reminder[] = inputs.map((input) => ({
+        ...input,
+        id: generateSecureId('rem'),
+        status: 'open',
+        createdBy: actorName,
+        createdAt: today,
+      }));
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: [...created, ...prev.reminders],
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          Promise.all(
+            created.map((reminder) =>
+              saveReminderDoc(activeHouseholdId, reminder, vaultKeyRef.current)
+            )
+          ),
+          'Failed to save analyzed tasks.'
+        );
+      }
+      return created;
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const updateReminder = useCallback(
+    (id: string, input: Partial<NewReminderInput>) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.reminders.find((r) => r.id === id);
+      if (!existing) return;
+      const candidate: Reminder = {
+        ...existing,
+        ...input,
+      };
+      const changes = describeTaskChanges(existing, candidate, workspaceRef.current);
+      const changeLogText = formatTaskChangeLog(changes);
+      if (!changeLogText) return;
+
+      const activityComment: TaskComment = {
+        id: generateSecureId('cmt'),
+        text: changeLogText,
+        kind: 'activity',
+        createdAt: new Date().toISOString(),
+        createdBy: actorName,
+      };
+      const updated: Reminder = {
+        ...candidate,
+        comments: [...(existing.comments ?? []), activityComment],
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((r) => (r.id === id ? updated : r)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveReminderDoc(activeHouseholdId, updated, vaultKeyRef.current),
+          'Failed to update task.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const addTaskComment = useCallback(
+    (taskId: string, text: string) => {
+      const trimmed = text.trim();
+      if (!canWrite || !trimmed) return;
+      const existing = workspaceRef.current.reminders.find((r) => r.id === taskId);
+      if (!existing) return;
+      const comment: TaskComment = {
+        id: generateSecureId('cmt'),
+        text: trimmed.slice(0, 600),
+        kind: 'comment',
+        createdAt: new Date().toISOString(),
+        createdBy: actorName,
+      };
+      const updated: Reminder = {
+        ...existing,
+        comments: [...(existing.comments ?? []), comment],
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((r) => (r.id === taskId ? updated : r)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveReminderDoc(activeHouseholdId, updated, vaultKeyRef.current),
+          'Failed to save progress comment.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const deleteTaskComment = useCallback(
+    (taskId: string, commentId: string) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.reminders.find((r) => r.id === taskId);
+      if (!existing || !existing.comments) return;
+      const target = existing.comments.find((c) => c.id === commentId);
+      if (!target || target.kind === 'activity') return;
+      const updated: Reminder = {
+        ...existing,
+        comments: existing.comments.filter((c) => c.id !== commentId),
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((r) => (r.id === taskId ? updated : r)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveReminderDoc(activeHouseholdId, updated, vaultKeyRef.current),
+          'Failed to remove progress comment.'
+        );
+      }
+    },
+    [canWrite, activeHouseholdId, runPersist]
   );
 
   const toggleReminderComplete = useCallback(
@@ -3558,11 +3691,19 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
       if (!existing) return;
       const today = todayISO();
       const nextDone = existing.status === 'open';
+      const activityComment: TaskComment = {
+        id: generateSecureId('cmt'),
+        text: nextDone ? 'Marked task as completed' : 'Reopened task',
+        kind: 'activity',
+        createdAt: new Date().toISOString(),
+        createdBy: actorName,
+      };
       const updated: Reminder = {
         ...existing,
         status: nextDone ? 'completed' : 'open',
         completedAt: nextDone ? today : undefined,
         completedBy: nextDone ? actorName : undefined,
+        comments: [...(existing.comments ?? []), activityComment],
       };
       setWorkspace((prev) => ({
         ...prev,
@@ -3791,6 +3932,10 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     updateDocumentLinks,
     deleteDocument,
     addReminder,
+    addReminders,
+    updateReminder,
+    addTaskComment,
+    deleteTaskComment,
     toggleReminderComplete,
     deleteReminder,
     addContact,

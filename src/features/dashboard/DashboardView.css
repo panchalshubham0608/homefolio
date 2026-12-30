@@ -801,75 +801,6 @@
   color: var(--ink-muted);
 }
 
-/* Reminder rows */
-.reminder-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  padding: 12px 18px;
-}
-
-.reminder-row.done {
-  opacity: 0.62;
-}
-
-.reminder-check {
-  width: 20px;
-  height: 20px;
-  margin-top: 2px;
-  border-radius: 6px;
-  border: 1.5px solid var(--border-strong);
-  background: var(--bg-surface);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: #ffffff;
-  padding: 0;
-}
-
-.reminder-check:hover:not(:disabled) {
-  border-color: var(--brand);
-}
-
-.reminder-check.checked {
-  background: var(--brand);
-  border-color: var(--brand);
-}
-
-.reminder-content {
-  flex: 1;
-  min-width: 0;
-}
-
-.reminder-title {
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.reminder-row.done .reminder-title {
-  text-decoration: line-through;
-}
-
-.reminder-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 3px;
-  font-size: 0.75rem;
-  color: var(--ink-muted);
-}
-
-.reminder-disclaimer {
-  padding: 9px 18px;
-  background: #f8fafc;
-  border-top: 1px solid var(--border-subtle);
-  font-size: 0.73rem;
-  color: var(--ink-muted);
-}
-
 /* Emergency Guide Tactile Pass Card */
 .home-emergency-card {
   background: var(--bg-surface);
@@ -1010,8 +941,7 @@
     border-radius: 18px;
   }
 
-  .attention-row,
-  .reminder-row {
+  .attention-row {
     padding: 11px 14px;
   }
 }

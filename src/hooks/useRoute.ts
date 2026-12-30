@@ -28,6 +28,8 @@ function parseHash(): AppRoute {
       return param ? { page: 'insurance', id: param } : { page: 'insurance' };
     case 'investments':
       return param ? { page: 'investments', id: param } : { page: 'investments' };
+    case 'tasks':
+      return param ? { page: 'tasks', id: param } : { page: 'tasks' };
     case 'documents':
       return { page: 'documents' };
     case 'emergency':
@@ -54,6 +56,8 @@ function serializeRoute(route: AppRoute): string {
       return route.id ? `#/insurance/${encodeURIComponent(route.id)}` : '#/insurance';
     case 'investments':
       return route.id ? `#/investments/${encodeURIComponent(route.id)}` : '#/investments';
+    case 'tasks':
+      return route.id ? `#/tasks/${encodeURIComponent(route.id)}` : '#/tasks';
     case 'documents':
       return '#/documents';
     case 'emergency':
@@ -76,11 +80,10 @@ export function useRoute() {
   }, []);
 
   const navigate = useCallback((next: AppRoute) => {
+    setRoute(next);
     const targetHash = serializeRoute(next);
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
-    } else {
-      setRoute(next);
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);

@@ -5,7 +5,6 @@ import {
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
-  Bell,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -14,7 +13,6 @@ import {
   LifeBuoy,
   Plus,
   ShieldCheck,
-  Trash2,
   TrendingUp,
   UserPlus,
 } from 'lucide-react';
@@ -24,12 +22,9 @@ import {
   ASSET_CLASS_COLORS,
   ASSET_CLASS_LABELS,
   MEMBER_ROLE_LABELS,
-  REMINDER_RECURRENCE_LABELS,
-  REMINDER_TYPE_LABELS,
 } from '../../data/labels';
 import type { AppRoute, AssetClass, PremiumFrequency } from '../../types/finance';
 import {
-  daysUntil,
   formatDate,
   formatDueCountdown,
   formatINR,
@@ -51,13 +46,11 @@ import type { QuickAddAction } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { CardHeader } from '../../components/ui/Card';
-import { EmptyState } from '../../components/ui/EmptyState';
 import './DashboardView.css';
 
 interface DashboardViewProps {
   onNavigate: (route: AppRoute) => void;
   onOpenShare: () => void;
-  onOpenAddReminder: () => void;
   onQuickAdd?: (action: QuickAddAction) => void;
 }
 
@@ -84,18 +77,10 @@ function annualizeRecurringPremium(
 export function DashboardView({
   onNavigate,
   onOpenShare,
-  onOpenAddReminder,
   onQuickAdd,
 }: DashboardViewProps) {
-  const {
-    workspace,
-    canWrite,
-    toggleReminderComplete,
-    deleteReminder,
-    markHouseholdReviewed,
-  } = useHousehold();
+  const { workspace, canWrite, markHouseholdReviewed } = useHousehold();
   const { quotesBySymbol, usdInrRate } = useMarketQuotes();
-  const [reminderFilter, setReminderFilter] = useState<'open' | 'all' | 'completed'>('open');
   const [reviewedJustNow, setReviewedJustNow] = useState(false);
 
   const { staleThresholdDays, expiryWarningMonths, compactIndianNumbers } =
@@ -390,15 +375,6 @@ export function DashboardView({
 
     return items;
   }, [summary]);
-
-  const filteredReminders = useMemo(() => {
-    return workspace.reminders
-      .filter((r) => (reminderFilter === 'all' ? true : r.status === reminderFilter))
-      .sort((a, b) => {
-        if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
-        return a.dueDate.localeCompare(b.dueDate);
-      });
-  }, [workspace.reminders, reminderFilter]);
 
   const handleMarkReviewed = () => {
     markHouseholdReviewed();
@@ -1137,7 +1113,7 @@ export function DashboardView({
 
       {/* Main 2-Column Actionable Body */}
       <div className="grid-dashboard">
-        {/* Left Column: Needs Your Attention & Upcoming Reminders */}
+        {/* Left Column: Needs Your Attention */}
         <div className="stack-lg">
           <div className="home-panel-card">
             <CardHeader
@@ -1187,143 +1163,6 @@ export function DashboardView({
                 ))}
               </div>
             )}
-          </div>
-
-          <div className="home-panel-card">
-            <CardHeader
-              title="Upcoming reminders"
-              subtitle="EMIs, premiums, renewals, maturities & periodic reviews"
-              action={
-                canWrite ? (
-                  <Button variant="secondary" size="sm" onClick={onOpenAddReminder}>
-                    <Plus size={14} /> Add
-                  </Button>
-                ) : undefined
-              }
-            />
-            <div
-              style={{
-                padding: '10px 18px',
-                borderBottom: '1px solid var(--border-subtle)',
-              }}
-            >
-              <div className="filter-row">
-                {(['open', 'all', 'completed'] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    className={`chip ${reminderFilter === tab ? 'active' : ''}`.trim()}
-                    onClick={() => setReminderFilter(tab)}
-                  >
-                    {tab === 'open'
-                      ? `Open (${workspace.reminders.filter((r) => r.status === 'open').length})`
-                      : tab === 'completed'
-                        ? `Completed (${workspace.reminders.filter((r) => r.status === 'completed').length})`
-                        : `All (${workspace.reminders.length})`}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {filteredReminders.length === 0 ? (
-              <EmptyState
-                icon={<Bell size={20} />}
-                title="No reminders here"
-                description="Create a reminder for an upcoming EMI, policy renewal, or quarterly balance check."
-              />
-            ) : (
-              <div className="list-divider">
-                {filteredReminders.map((rem) => {
-                  const overdue = rem.status === 'open' && daysUntil(rem.dueDate) < 0;
-                  const soon =
-                    rem.status === 'open' && !overdue && daysUntil(rem.dueDate) <= 10;
-                  return (
-                    <div
-                      key={rem.id}
-                      className={`reminder-row ${
-                        rem.status === 'completed' ? 'done' : ''
-                      }`.trim()}
-                    >
-                      <button
-                        type="button"
-                        className={`reminder-check ${
-                          rem.status === 'completed' ? 'checked' : ''
-                        }`.trim()}
-                        disabled={!canWrite}
-                        onClick={() => toggleReminderComplete(rem.id)}
-                        aria-label={
-                          rem.status === 'completed'
-                            ? `Reopen reminder: ${rem.title}`
-                            : `Mark reminder complete: ${rem.title}`
-                        }
-                      >
-                        {rem.status === 'completed' ? (
-                          <Check size={13} strokeWidth={3} />
-                        ) : null}
-                      </button>
-
-                      <div className="reminder-content">
-                        <div className="reminder-title">{rem.title}</div>
-                        {rem.notes ? (
-                          <p
-                            className="text-muted"
-                            style={{ fontSize: '0.78rem', marginTop: 2 }}
-                          >
-                            {rem.notes}
-                          </p>
-                        ) : null}
-                        <div className="reminder-meta">
-                          <Badge tone={overdue ? 'danger' : soon ? 'warn' : 'neutral'}>
-                            {rem.status === 'completed'
-                              ? `Done ${formatDate(rem.completedAt)}`
-                              : formatDueCountdown(rem.dueDate)}
-                          </Badge>
-                          <span>{formatDate(rem.dueDate)}</span>
-                          <span>·</span>
-                          <span>{REMINDER_TYPE_LABELS[rem.type]}</span>
-                          <span>·</span>
-                          <span>{REMINDER_RECURRENCE_LABELS[rem.recurrence]}</span>
-                          {rem.linkedEntityType && rem.linkedEntityId ? (
-                            <button
-                              type="button"
-                              className="link-chip"
-                              onClick={() =>
-                                onNavigate({
-                                  page:
-                                    rem.linkedEntityType === 'loan'
-                                      ? 'loans'
-                                      : rem.linkedEntityType === 'insurance'
-                                        ? 'insurance'
-                                        : 'investments',
-                                  id: rem.linkedEntityId,
-                                })
-                              }
-                            >
-                              Open record
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      {canWrite ? (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Delete reminder ${rem.title}`}
-                          onClick={() => deleteReminder(rem.id)}
-                        >
-                          <Trash2 size={14} className="text-muted" />
-                        </Button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <div className="reminder-disclaimer">
-              Checking off a reminder only tracks your checklist — it does not pay an
-              EMI, renew a policy, or move funds.
-            </div>
           </div>
         </div>
 

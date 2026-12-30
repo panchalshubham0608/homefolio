@@ -481,12 +481,19 @@ export interface HouseholdDocument extends AuditMeta {
 }
 
 export type ReminderType =
+  | 'nominee_update'
+  | 'loan_paperwork'
+  | 'kyc_profile'
+  | 'tax_filing'
+  | 'record_review'
   | 'emi_due'
   | 'premium_due'
   | 'policy_expiry'
   | 'renewal'
   | 'maturity'
-  | 'record_review';
+  | 'general';
+
+export type TaskPriority = 'high' | 'normal' | 'low';
 
 export type ReminderRecurrence =
   | 'once'
@@ -495,18 +502,35 @@ export type ReminderRecurrence =
   | 'half_yearly'
   | 'annual';
 
+export type TaskCommentKind = 'comment' | 'activity';
+
+export interface TaskComment {
+  id: string;
+  text: string;
+  /** 'comment' (manual update, default for legacy entries) or 'activity' (auto-logged change). */
+  kind?: TaskCommentKind;
+  createdAt: string; // ISO timestamp
+  createdBy: string; // Display name
+}
+
 export interface Reminder {
   id: string;
   title: string;
   type: ReminderType;
+  /** Optional YYYY-MM-DD ETA / due date; empty string ('') for undated tracking tasks. */
   dueDate: string;
   recurrence: ReminderRecurrence;
+  priority?: TaskPriority;
+  assigneeMemberUid?: string;
   linkedEntityType?: LinkedEntityType;
   linkedEntityId?: string;
+  /** Optional loan/policy document checklist key(s) tracked by this paperwork task (e.g. 'property_lod'). */
+  checklistKeys?: string[];
   status: 'open' | 'completed';
   completedAt?: string;
   completedBy?: string;
   notes?: string;
+  comments?: TaskComment[];
   createdBy: string;
   createdAt: string;
 }
@@ -542,6 +566,7 @@ export type AppRoute =
   | { page: 'loans'; id?: string }
   | { page: 'insurance'; id?: string }
   | { page: 'investments'; id?: string }
+  | { page: 'tasks'; id?: string }
   | { page: 'documents' }
   | { page: 'emergency' }
   | { page: 'settings'; tab?: 'sharing' | 'contacts' | 'integrations' | 'export' | 'account' };

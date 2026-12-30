@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { FolderLock, Landmark, Phone, Search, Shield, TrendingUp } from 'lucide-react';
+import { CheckSquare, FolderLock, Landmark, Phone, Search, Shield, TrendingUp } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import { useMarketQuotes } from '../../context/MarketQuotesContext';
+import { REMINDER_TYPE_LABELS } from '../../data/labels';
 import { resolveInvestmentValuation } from '../../features/investments/stockMath';
 import type { AppRoute } from '../../types/finance';
-import { formatINR } from '../../utils/format';
+import { formatDate, formatINR } from '../../utils/format';
 import { Modal } from '../ui/Modal';
 import './GlobalSearchModal.css';
 
@@ -30,6 +31,7 @@ export function GlobalSearchModal({
         loans: workspace.loans.slice(0, 3),
         policies: workspace.policies.slice(0, 3),
         investments: workspace.investments.slice(0, 3),
+        tasks: workspace.reminders.filter((r) => r.status === 'open').slice(0, 3),
         documents: workspace.documents.slice(0, 3),
         contacts: [],
       };
@@ -57,6 +59,12 @@ export function GlobalSearchModal({
           (i.stock?.symbol ?? '').toLowerCase().includes(q) ||
           (i.stock?.exchange ?? '').toLowerCase().includes(q)
       ),
+      tasks: workspace.reminders.filter(
+        (r) =>
+          r.title.toLowerCase().includes(q) ||
+          (r.notes ?? '').toLowerCase().includes(q) ||
+          (REMINDER_TYPE_LABELS[r.type] ?? '').toLowerCase().includes(q)
+      ),
       documents: workspace.documents.filter(
         (d) =>
           d.title.toLowerCase().includes(q) ||
@@ -76,6 +84,7 @@ export function GlobalSearchModal({
     results.loans.length +
     results.policies.length +
     results.investments.length +
+    results.tasks.length +
     results.documents.length +
     results.contacts.length;
 
@@ -183,6 +192,31 @@ export function GlobalSearchModal({
                   </button>
                 );
               })}
+            </div>
+          ) : null}
+
+          {results.tasks.length > 0 ? (
+            <div>
+              <div className="global-search-group-title">Tasks</div>
+              {results.tasks.map((task) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  className="global-search-row"
+                  onClick={() => go({ page: 'tasks', id: task.id })}
+                >
+                  <CheckSquare size={16} className="text-muted" />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="truncate" style={{ fontWeight: 550, fontSize: '0.87rem' }}>
+                      {task.title}
+                    </div>
+                    <div className="global-search-meta truncate">
+                      {REMINDER_TYPE_LABELS[task.type]}
+                      {task.dueDate ? ` · Due ${formatDate(task.dueDate)}` : ' · Anytime'}
+                    </div>
+                  </div>
+                </button>
+              ))}
             </div>
           ) : null}
 

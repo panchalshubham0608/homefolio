@@ -190,6 +190,11 @@
   color: var(--status-warn-ink);
 }
 
+.nav-pill-brand {
+  background: var(--brand);
+  color: #ffffff;
+}
+
 .sidebar-footer {
   border-top: 1px solid var(--border-subtle);
   padding-top: 10px;
@@ -546,7 +551,7 @@
     right: 0;
     bottom: 0;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     background: rgba(255, 255, 255, 0.94);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
@@ -602,6 +607,29 @@
     border-radius: 50%;
     background: #d07d0a;
     border: 1.5px solid #ffffff;
+  }
+
+  .mobile-tab-badge {
+    position: absolute;
+    top: -1px;
+    right: 4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: var(--radius-pill);
+    background: var(--brand);
+    color: #ffffff;
+    border: 1.5px solid #ffffff;
+    font-size: 0.6rem;
+    font-weight: 800;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mobile-tab-badge.is-warn {
+    background: #d97706;
   }
 }
 

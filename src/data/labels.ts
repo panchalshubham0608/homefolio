@@ -16,6 +16,7 @@ import type {
   StockCurrency,
   StockExchange,
   StockLotType,
+  TaskPriority,
 } from '../types/finance';
 
 export const LOAN_TYPE_LABELS: Record<LoanType, string> = {
@@ -217,13 +218,62 @@ export const DRIVE_FOLDERS = [
 ] as const;
 
 export const REMINDER_TYPE_LABELS: Record<ReminderType, string> = {
-  emi_due: 'EMI due',
-  premium_due: 'Premium due',
-  policy_expiry: 'Policy expiry',
+  nominee_update: 'Nominee & Beneficiary',
+  loan_paperwork: 'Loan Paperwork',
+  kyc_profile: 'Profile & KYC',
+  tax_filing: 'Tax & Paperwork',
+  record_review: 'Record Review',
+  emi_due: 'EMI Due',
+  premium_due: 'Premium Due',
+  policy_expiry: 'Policy Expiry',
   renewal: 'Renewal',
   maturity: 'Maturity',
-  record_review: 'Record review',
+  general: 'General Task',
 };
+
+export const TASK_PRIORITY_LABELS: Record<TaskPriority, string> = {
+  high: 'High',
+  normal: 'Normal',
+  low: 'Low',
+};
+
+export const TASK_QUICK_TEMPLATES: ReadonlyArray<{
+  label: string;
+  title: string;
+  type: ReminderType;
+  priority: TaskPriority;
+}> = [
+  {
+    label: 'Update nominee',
+    title: 'Update nominee details',
+    type: 'nominee_update',
+    priority: 'high',
+  },
+  {
+    label: 'Loan paperwork',
+    title: 'Collect missing loan paperwork',
+    type: 'loan_paperwork',
+    priority: 'high',
+  },
+  {
+    label: 'KYC / Profile update',
+    title: 'Update KYC, address, or contact details',
+    type: 'kyc_profile',
+    priority: 'normal',
+  },
+  {
+    label: 'Policy / Loan review',
+    title: 'Review latest statement & coverage details',
+    type: 'record_review',
+    priority: 'normal',
+  },
+  {
+    label: 'Tax / Interest certificate',
+    title: 'Download FY interest & tax certificates',
+    type: 'tax_filing',
+    priority: 'normal',
+  },
+];
 
 export const REMINDER_RECURRENCE_LABELS: Record<ReminderRecurrence, string> = {
   once: 'One-time',
