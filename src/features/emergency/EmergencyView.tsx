@@ -1,52 +1,59 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  Building2,
+  AlertTriangle,
+  ArrowRight,
   Check,
+  CheckCircle2,
+  CheckSquare,
+  Compass,
   Edit3,
+  ExternalLink,
   FolderLock,
   HardDrive,
+  Info,
   Landmark,
+  LifeBuoy,
   Lock,
   Mail,
   Phone,
   Printer,
   Shield,
+  ShieldCheck,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
-import { useMarketQuotes } from '../../context/MarketQuotesContext';
-import { ASSET_CLASS_LABELS, INSURANCE_TYPE_LABELS } from '../../data/labels';
 import type { AppRoute } from '../../types/finance';
+import { formatDate, formatINR, getInitials } from '../../utils/format';
 import {
-  formatDate,
-  formatINR,
-  formatOrdinalDay,
-  formatShares,
-} from '../../utils/format';
-import { resolveInvestmentValuation } from '../investments/stockMath';
-import { toSafeMailtoHref, toSafeTelHref } from '../../utils/validation';
-import { Badge, OwnerChip } from '../../components/ui/Badge';
+  containsSensitiveCredentialHint,
+  toSafeMailtoHref,
+  toSafeTelHref,
+} from '../../utils/validation';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { Card, CardHeader } from '../../components/ui/Card';
 import { TextAreaField } from '../../components/ui/Field';
-import { MaskedField } from '../../components/ui/MaskedField';
 import { Modal } from '../../components/ui/Modal';
-import { NoticeBanner } from '../../components/ui/NoticeBanner';
 import './EmergencyView.css';
 
 interface EmergencyViewProps {
   onNavigate: (route: AppRoute) => void;
 }
 
+const SAFE_DRIVE_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+
+function buildSafeDriveFolderUrl(folderId?: string): string | null {
+  if (!folderId || !SAFE_DRIVE_ID_RE.test(folderId.trim())) return null;
+  return `https://drive.google.com/drive/folders/${encodeURIComponent(folderId.trim())}`;
+}
+
 export function EmergencyView({ onNavigate }: EmergencyViewProps) {
   const {
     workspace,
     canManageHousehold,
-    getOwnerLabel,
     updateEmergencyNote,
     markEmergencyReviewed,
   } = useHousehold();
-  const { quotesBySymbol, usdInrRate } = useMarketQuotes();
 
   const [editNoteOpen, setEditNoteOpen] = useState(false);
   const [draftNote, setDraftNote] = useState(
@@ -54,9 +61,67 @@ export function EmergencyView({ onNavigate }: EmergencyViewProps) {
   );
   const [reviewedDone, setReviewedDone] = useState(false);
 
-  const activeLoans = workspace.loans.filter((l) => l.status === 'active');
-  const activePolicies = workspace.policies.filter((p) => p.status === 'active');
-  const activeInvestments = workspace.investments.filter((i) => i.status === 'active');
+  const activeLoans = useMemo(
+    () => workspace.loans.filter((l) => l.status === 'active'),
+    [workspace.loans]
+  );
+  const activePolicies = useMemo(
+    () => workspace.policies.filter((p) => p.status === 'active'),
+    [workspace.policies]
+  );
+  const activeInvestments = useMemo(
+    () => workspace.investments.filter((i) => i.status === 'active'),
+    [workspace.investments]
+  );
+  const openTasksCount = useMemo(
+    () => workspace.reminders.filter((r) => r.status === 'open').length,
+    [workspace.reminders]
+  );
+
+  const primaryContacts = useMemo(() => {
+    const sorted = [...workspace.contacts].sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority === 'primary' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    const primaries = sorted.filter((c) => c.priority === 'primary');
+    return primaries.length > 0 ? primaries.slice(0, 4) : sorted.slice(0, 2);
+  }, [workspace.contacts]);
+
+  const policySummary = useMemo(() => {
+    const personal = activePolicies.filter((p) => !p.isEmployerProvided).length;
+    const employer = activePolicies.length - personal;
+    const missingNominee = activePolicies.filter(
+      (p) => (p.nomineeDetails?.length ?? 0) === 0 && p.nominees.length === 0
+    ).length;
+    return { personal, employer, missingNominee };
+  }, [activePolicies]);
+
+  const loanSummary = useMemo(() => {
+    const totalEmi = activeLoans.reduce((sum, l) => sum + l.emi, 0);
+    const coveredCount = activeLoans.filter((loan) =>
+      workspace.policies.some(
+        (p) =>
+          p.status === 'active' &&
+          (loan.linkedPolicyIds.includes(p.id) || p.linkedLoanIds.includes(loan.id))
+      )
+    ).length;
+    return { totalEmi, coveredCount };
+  }, [activeLoans, workspace.policies]);
+
+  const investmentPlatforms = useMemo(() => {
+    const unique = new Set(
+      activeInvestments.map((i) => i.provider.trim()).filter(Boolean)
+    );
+    return Array.from(unique).sort((a, b) => a.localeCompare(b));
+  }, [activeInvestments]);
+
+  const hasFirstStepsNote = Boolean(
+    workspace.household.settings.emergencyWhatToDoFirst?.trim()
+  );
+
+  const driveFolderUrl = buildSafeDriveFolderUrl(
+    workspace.household.drive.rootFolderId
+  );
 
   const handleOpenEdit = () => {
     setDraftNote(workspace.household.settings.emergencyWhatToDoFirst);
@@ -74,433 +139,490 @@ export function EmergencyView({ onNavigate }: EmergencyViewProps) {
     window.setTimeout(() => setReviewedDone(false), 2500);
   };
 
-  const docsFor = (entityType: 'loan' | 'insurance' | 'investment', entityId: string) =>
-    workspace.documents.filter((d) =>
-      d.links.some((l) => l.entityType === entityType && l.entityId === entityId)
-    );
-
   return (
-    <div className="stack-lg">
-      <div className="page-header">
-        <div className="stack-xs">
-          <div className="flex-row flex-wrap">
-            <Badge tone="danger">
-              <Lock size={11} /> Authenticated Read-Only View
+    <div className="emergency-page stack-lg">
+      {/* Calm Luminous Pastel Hero */}
+      <section className="emergency-hero" aria-label="Household Emergency Guide">
+        <div className="emergency-hero-accent" aria-hidden="true" />
+
+        <div className="emergency-hero-top">
+          <div className="emergency-hero-badges">
+            <span className="emergency-eyebrow">
+              <LifeBuoy size={13} aria-hidden="true" />
+              Emergency Playbook · {workspace.household.name}
+            </span>
+            <Badge tone="neutral">
+              <Lock size={10} /> Family-only access
             </Badge>
-            <Badge tone="neutral">{workspace.household.name}</Badge>
           </div>
-          <h1 className="page-title">Household Emergency Guide</h1>
-          <p className="page-desc">
-            A calm, simplified reference for your spouse and invited family members.
-            Requires Google sign-in — never exposed via a public link.
+
+          <div className="emergency-hero-actions no-print">
+            <Button variant="secondary" size="sm" onClick={handleMarkReviewed}>
+              {reviewedDone ? (
+                <>
+                  <Check size={14} /> Reviewed
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={14} /> Mark reviewed
+                </>
+              )}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => window.print()}
+            >
+              <Printer size={14} /> Print / PDF
+            </Button>
+          </div>
+        </div>
+
+        <div className="emergency-hero-copy">
+          <h1 className="emergency-hero-title">Household Emergency Guide</h1>
+          <p className="emergency-hero-desc">
+            Follow these 5 calm steps to locate key contacts, insurance claims, active
+            loans, investments, and original documents inside Homefolio.
           </p>
+          <div className="emergency-review-meta">
+            Last reviewed{' '}
+            <strong>
+              {formatDate(workspace.household.settings.emergencyLastReviewedDate)}
+            </strong>{' '}
+            by <strong>{workspace.household.settings.emergencyReviewedBy}</strong>
+          </div>
         </div>
 
-        <div className="page-actions no-print">
-          <Button variant="secondary" size="sm" onClick={handleMarkReviewed}>
-            {reviewedDone ? (
-              <>
-                <Check size={14} /> Walkthrough recorded
-              </>
+        <div className="emergency-disclaimer">
+          <Info size={14} aria-hidden="true" />
+          <span>
+            This guide helps you navigate to each record safely. Always confirm final
+            balances, payouts, and claim requirements directly with the official bank,
+            insurer, or platform.
+          </span>
+        </div>
+      </section>
+
+      {/* Owner's Personal First-Steps Note */}
+      <section className="emergency-note-card" aria-label="Personal note from owner">
+        <div className="emergency-note-head">
+          <div className="emergency-note-title-row">
+            <span className="emergency-note-icon" aria-hidden="true">
+              <Compass size={16} />
+            </span>
+            <div>
+              <h2 className="emergency-note-title">Read this first</h2>
+              <p className="emergency-note-sub">
+                Personal instructions left by the household owner
+              </p>
+            </div>
+          </div>
+
+          {canManageHousehold ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="no-print"
+              onClick={handleOpenEdit}
+            >
+              <Edit3 size={14} /> {hasFirstStepsNote ? 'Edit note' : 'Add note'}
+            </Button>
+          ) : null}
+        </div>
+
+        {hasFirstStepsNote ? (
+          <p className="emergency-note-text">
+            {workspace.household.settings.emergencyWhatToDoFirst}
+          </p>
+        ) : (
+          <p className="text-muted" style={{ fontSize: '0.85rem' }}>
+            No personal note added yet. Leave calm pointers here — like who to call first,
+            where physical originals are kept, or how family members should coordinate.
+          </p>
+        )}
+      </section>
+
+      {/* 5-Step Guided Navigation Playbook */}
+      <div className="emergency-playbook" aria-label="Step-by-step emergency walkthrough">
+        {/* STEP 1: Contacts */}
+        <article className="emergency-step-card">
+          <div className="emergency-step-rail">
+            <span className="emergency-step-num is-rose">1</span>
+            <span className="emergency-step-line" aria-hidden="true" />
+          </div>
+
+          <div className="emergency-step-content">
+            <div className="emergency-step-head">
+              <div>
+                <span className="emergency-step-kicker">Step 1 · Reach out</span>
+                <h2 className="emergency-step-title">
+                  Call your primary family &amp; financial contacts
+                </h2>
+              </div>
+              <span className="emergency-step-badge-icon is-rose" aria-hidden="true">
+                <Users size={17} />
+              </span>
+            </div>
+
+            <p className="emergency-step-desc">
+              Start with your trusted contacts — bank relationship manager, employer HR
+              desk, or chartered accountant — so you don&apos;t have to navigate paperwork
+              alone.
+            </p>
+
+            {primaryContacts.length > 0 ? (
+              <div className="emergency-quick-contacts">
+                {primaryContacts.map((c) => {
+                  const telHref = toSafeTelHref(c.phone);
+                  const mailHref = toSafeMailtoHref(c.email);
+                  return (
+                    <div key={c.id} className="emergency-quick-contact-row">
+                      <span className="emergency-contact-avatar" aria-hidden="true">
+                        {getInitials(c.name)}
+                      </span>
+                      <div className="emergency-quick-contact-info">
+                        <div className="emergency-quick-contact-name">
+                          <strong>{c.name}</strong>
+                          {c.priority === 'primary' ? (
+                            <Badge tone="danger">Primary</Badge>
+                          ) : null}
+                        </div>
+                        <span className="emergency-quick-contact-role">
+                          {c.role} · {c.organisation}
+                        </span>
+                      </div>
+                      <div className="emergency-quick-contact-links">
+                        {telHref ? (
+                          <a href={telHref} className="emergency-contact-pill is-call">
+                            <Phone size={12} aria-hidden="true" />
+                            <span className="tabular-nums">{c.phone}</span>
+                          </a>
+                        ) : null}
+                        {c.email && mailHref ? (
+                          <a href={mailHref} className="emergency-contact-pill">
+                            <Mail size={12} aria-hidden="true" />
+                            <span>Email</span>
+                          </a>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
-              'Confirm walkthrough reviewed'
+              <div className="emergency-step-summary-row">
+                <Badge tone="warn">No contacts saved yet</Badge>
+              </div>
             )}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => window.print()}
-          >
-            <Printer size={14} /> Print / Save PDF
-          </Button>
-        </div>
-      </div>
 
-      {/* Prominent Freshness & Security Banner */}
-      <NoticeBanner
-        tone="emergency"
-        title={`Last reviewed ${formatDate(workspace.household.settings.emergencyLastReviewedDate)} by ${workspace.household.settings.emergencyReviewedBy}`}
-      >
-        All figures below are <strong>manually maintained approximate records</strong> and
-        may be out of date. Always confirm exact balances, payouts, and requirements with
-        the official bank, insurer, or investment provider listed below.
-      </NoticeBanner>
-
-      {/* What to do first note (Owner-editable) */}
-      <Card>
-        <CardHeader
-          title="What to do first"
-          subtitle="Plain-language priority steps maintained by the household owner"
-          action={
-            canManageHousehold ? (
+            <div className="emergency-step-footer no-print">
               <Button
                 variant="secondary"
                 size="sm"
-                className="no-print"
-                onClick={handleOpenEdit}
+                onClick={() => onNavigate({ page: 'settings', tab: 'contacts' })}
               >
-                <Edit3 size={14} /> Edit note
+                {workspace.contacts.length > 0
+                  ? `View all ${workspace.contacts.length} contacts`
+                  : 'Add contacts in Settings'}
+                <ArrowRight size={14} />
               </Button>
-            ) : undefined
-          }
-        />
-        <div className="card-pad">
-          <div className="emergency-note-box">
-            <p className="emergency-note-text">
-              {workspace.household.settings.emergencyWhatToDoFirst}
-            </p>
-          </div>
-        </div>
-      </Card>
-
-      {/* Key Contacts */}
-      <Card>
-        <CardHeader
-          title={`Important contacts (${workspace.contacts.length})`}
-          subtitle="Banks, employer HR, chartered accountant & advisors"
-          action={
-            <Button
-              variant="ghost"
-              size="sm"
-              className="no-print"
-              onClick={() => onNavigate({ page: 'settings', tab: 'contacts' })}
-            >
-              Manage in Settings
-            </Button>
-          }
-        />
-        <div className="card-pad">
-          {workspace.contacts.length === 0 ? (
-            <p className="text-muted" style={{ fontSize: '0.86rem' }}>
-              No contacts added yet. Add your bank RM, employer HR desk, and CA in
-              Settings → Contacts.
-            </p>
-          ) : (
-            <div className="grid-2">
-              {workspace.contacts.map((c) => {
-                const telHref = toSafeTelHref(c.phone);
-                const mailHref = toSafeMailtoHref(c.email);
-                return (
-                  <div key={c.id} className="emergency-contact-card">
-                    <div className="flex-between">
-                      <strong style={{ fontSize: '0.92rem' }}>{c.name}</strong>
-                      {c.priority === 'primary' ? (
-                        <Badge tone="danger">Primary</Badge>
-                      ) : null}
-                    </div>
-                    <div className="emergency-contact-role">
-                      {c.role} · {c.organisation}
-                    </div>
-                    <div className="emergency-contact-links">
-                      {telHref ? (
-                        <a href={telHref} className="flex-row" style={{ gap: 4 }}>
-                          <Phone size={13} />
-                          <span className="tabular-nums">{c.phone}</span>
-                        </a>
-                      ) : null}
-                      {c.email && mailHref ? (
-                        <a href={mailHref} className="flex-row" style={{ gap: 4 }}>
-                          <Mail size={13} /> {c.email}
-                        </a>
-                      ) : null}
-                    </div>
-                    {c.notes ? (
-                      <p className="text-secondary" style={{ fontSize: '0.78rem', marginTop: 4 }}>
-                        {c.notes}
-                      </p>
-                    ) : null}
-                  </div>
-                );
-              })}
             </div>
-          )}
-        </div>
-      </Card>
-
-      {/* Insurance Policies & Claim Instructions */}
-      <Card>
-        <CardHeader
-          title={
-            <span className="flex-row">
-              <Shield size={16} className="text-positive" />
-              Active insurance policies ({activePolicies.length})
-            </span>
-          }
-          subtitle="Insured persons, nominees, expiry dates & claim contact instructions"
-        />
-        {activePolicies.length === 0 ? (
-          <div className="card-pad text-muted" style={{ fontSize: '0.86rem' }}>
-            No active insurance policies recorded.
           </div>
-        ) : (
-          <div className="list-divider">
-            {activePolicies.map((pol) => {
-              const docs = docsFor('insurance', pol.id);
-              return (
-                <div key={pol.id} className="emergency-item-row">
-                  <div className="flex-between flex-wrap">
-                    <div className="flex-row flex-wrap">
-                      <strong style={{ fontSize: '0.94rem' }}>{pol.policyName}</strong>
-                      <Badge tone={pol.isEmployerProvided ? 'employer' : 'neutral'}>
-                        {pol.isEmployerProvided ? (
-                          <>
-                            <Building2 size={11} /> Employer benefit
-                          </>
-                        ) : (
-                          INSURANCE_TYPE_LABELS[pol.type]
-                        )}
-                      </Badge>
-                      <MaskedField value={pol.policyNumber} label="policy number" />
-                    </div>
-                    <span className="tabular-nums" style={{ fontWeight: 700, fontSize: '0.92rem' }}>
-                      {formatINR(pol.sumAssured)}
-                    </span>
-                  </div>
+        </article>
 
-                  <div className="emergency-sub-grid">
-                    <div>
-                      <span className="text-muted">Provider: </span>
-                      <strong>{pol.provider}</strong>
-                      {pol.employerName ? ` (${pol.employerName})` : ''}
-                    </div>
-                    <div>
-                      <span className="text-muted">Expires: </span>
-                      <strong>{formatDate(pol.expiryDate)}</strong>
-                    </div>
-                    <div>
-                      <span className="text-muted">Insured: </span>
-                      {pol.insuredPeople.join(', ') || 'Not listed'}
-                    </div>
-                    <div>
-                      <span className="text-muted">Nominee(s): </span>
-                      <strong>{pol.nominees.join(', ') || 'Missing — review'}</strong>
-                    </div>
-                  </div>
-
-                  {pol.claimInstructions ? (
-                    <p className="text-secondary" style={{ fontSize: '0.81rem' }}>
-                      <strong>How to claim:</strong> {pol.claimInstructions}
-                    </p>
-                  ) : null}
-
-                  <div className="flex-row flex-wrap" style={{ gap: 8, marginTop: 2 }}>
-                    {pol.claimContacts.map((cc, idx) => (
-                      <Badge key={idx} tone="neutral">
-                        <Phone size={10} /> {cc.label}: {cc.phone || cc.email}
-                      </Badge>
-                    ))}
-                    {docs.map((d) => (
-                      <span key={d.id} className="emergency-drive-ref">
-                        <HardDrive size={11} /> {d.driveFolder}/{d.fileName}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+        {/* STEP 2: Insurance */}
+        <article className="emergency-step-card">
+          <div className="emergency-step-rail">
+            <span className="emergency-step-num is-emerald">2</span>
+            <span className="emergency-step-line" aria-hidden="true" />
           </div>
-        )}
-      </Card>
 
-      {/* Active Loans & Linked Cover */}
-      <Card>
-        <CardHeader
-          title={
-            <span className="flex-row">
-              <Landmark size={16} />
-              Active loans ({activeLoans.length})
-            </span>
-          }
-          subtitle="Approximate manually recorded balances, EMI accounts & linked loan cover"
-        />
-        {activeLoans.length === 0 ? (
-          <div className="card-pad text-muted" style={{ fontSize: '0.86rem' }}>
-            No active loans recorded.
-          </div>
-        ) : (
-          <div className="list-divider">
-            {activeLoans.map((loan) => {
-              const docs = docsFor('loan', loan.id);
-              const linkedPols = workspace.policies.filter(
-                (p) => loan.linkedPolicyIds.includes(p.id) || p.linkedLoanIds.includes(loan.id)
-              );
-              return (
-                <div key={loan.id} className="emergency-item-row">
-                  <div className="flex-between flex-wrap">
-                    <div className="flex-row flex-wrap">
-                      <strong style={{ fontSize: '0.94rem' }}>{loan.name}</strong>
-                      <span className="text-muted" style={{ fontSize: '0.8rem' }}>
-                        {loan.lender}
-                      </span>
-                      <MaskedField value={loan.accountRef} label="loan reference" />
-                    </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <strong className="tabular-nums" style={{ fontSize: '0.94rem' }}>
-                        ~{formatINR(loan.outstandingPrincipal)}
-                      </strong>
-                      <span className="text-muted" style={{ fontSize: '0.74rem', marginLeft: 6 }}>
-                        (as of {formatDate(loan.lastBalanceUpdateDate)})
-                      </span>
-                    </div>
-                  </div>
+          <div className="emergency-step-content">
+            <div className="emergency-step-head">
+              <div>
+                <span className="emergency-step-kicker">Step 2 · Protection &amp; Claims</span>
+                <h2 className="emergency-step-title">
+                  Review Insurance policies &amp; claim steps
+                </h2>
+              </div>
+              <span className="emergency-step-badge-icon is-emerald" aria-hidden="true">
+                <Shield size={17} />
+              </span>
+            </div>
 
-                  <div className="emergency-sub-grid">
-                    <div>
-                      <span className="text-muted">Monthly EMI: </span>
-                      <strong className="tabular-nums">
-                        {formatINR(loan.emi)} ({formatOrdinalDay(loan.dueDay)})
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="text-muted">Repayment acct: </span>
-                      {loan.repaymentAccountNickname || 'Not recorded'}
-                    </div>
-                    <div>
-                      <span className="text-muted">Linked loan cover: </span>
-                      {linkedPols.length > 0
-                        ? linkedPols.map((p) => p.policyName).join(', ')
-                        : 'None linked'}
-                    </div>
-                  </div>
-
-                  {docs.length > 0 ? (
-                    <div className="flex-row flex-wrap" style={{ marginTop: 2 }}>
-                      {docs.map((d) => (
-                        <span key={d.id} className="emergency-drive-ref">
-                          <HardDrive size={11} /> {d.driveFolder}/{d.fileName}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
-
-      {/* Investment Providers & Statement Retrieval */}
-      <Card>
-        <CardHeader
-          title={
-            <span className="flex-row">
-              <TrendingUp size={16} className="text-positive" />
-              Investment accounts &amp; statement locations ({activeInvestments.length})
-            </span>
-          }
-          subtitle="Where each holding is held and how to retrieve official statements"
-        />
-        {activeInvestments.length === 0 ? (
-          <div className="card-pad text-muted" style={{ fontSize: '0.86rem' }}>
-            No active investments recorded.
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Holding &amp; Provider</th>
-                  <th>Owner / Nominee</th>
-                  <th>Where to obtain statement</th>
-                  <th className="text-right">Approx. value</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeInvestments.map((inv) => {
-                  const owner = getOwnerLabel(inv.ownerLabelId);
-                  const val = resolveInvestmentValuation(
-                    inv,
-                    quotesBySymbol,
-                    usdInrRate
-                  );
-                  return (
-                    <tr key={inv.id}>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>
-                          {inv.stock ? `${inv.stock.symbol} · ${inv.name}` : inv.name}
-                        </div>
-                        <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                          {inv.stock
-                            ? `${inv.stock.exchange} · ${formatShares(val.netShares)} shares`
-                            : ASSET_CLASS_LABELS[inv.assetClass]}{' '}
-                          · {inv.provider}{' '}
-                          <MaskedField value={inv.accountFolio} label="folio" />
-                        </div>
-                      </td>
-                      <td>
-                        <OwnerChip owner={owner} />
-                        <div className="text-muted" style={{ fontSize: '0.75rem', marginTop: 3 }}>
-                          {inv.nomineeNotes || 'Nominee not noted'}
-                        </div>
-                      </td>
-                      <td className="text-secondary" style={{ fontSize: '0.8rem' }}>
-                        {inv.statementLocation || 'Check platform portal / CAMS CAS'}
-                      </td>
-                      <td className="text-right tabular-nums">
-                        <strong>
-                          {val.unitPriceSource === 'live' ? '' : '~'}
-                          {formatINR(val.currentValueINR)}
-                        </strong>
-                        <div className="text-muted" style={{ fontSize: '0.72rem' }}>
-                          {val.unitPriceSource === 'live'
-                            ? 'Live market'
-                            : formatDate(inv.valuationDate)}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-
-      {/* Document Directory */}
-      <Card>
-        <CardHeader
-          title={
-            <span className="flex-row">
-              <FolderLock size={16} />
-              Google Drive document directory ({workspace.documents.length})
-            </span>
-          }
-          subtitle={`Private shared root folder: /${workspace.household.drive.rootFolderName}`}
-        />
-        <div className="card-pad stack-xs">
-          {workspace.documents.length === 0 ? (
-            <p className="text-muted" style={{ fontSize: '0.85rem' }}>
-              No documents registered yet.
+            <p className="emergency-step-desc">
+              Open the <strong>Insurance</strong> section and tap any policy to see its
+              policy number (tap to unmask), nominee details, claim contact desk, claim
+              instructions, and attached policy bond.
             </p>
-          ) : (
-            workspace.documents.map((doc) => (
-              <div
-                key={doc.id}
-                className="flex-between flex-wrap"
-                style={{
-                  padding: '8px 0',
-                  borderBottom: '1px solid var(--border-subtle)',
-                  fontSize: '0.83rem',
-                }}
-              >
-                <div>
-                  <strong>{doc.title}</strong>{' '}
-                  <span className="text-muted">({doc.issuer})</span>
+
+            <div className="emergency-step-summary-row">
+              <Badge tone="active">
+                {activePolicies.length} active{' '}
+                {activePolicies.length === 1 ? 'policy' : 'policies'}
+              </Badge>
+              {policySummary.personal > 0 ? (
+                <Badge tone="neutral">{policySummary.personal} personal</Badge>
+              ) : null}
+              {policySummary.employer > 0 ? (
+                <Badge tone="employer">{policySummary.employer} employer group</Badge>
+              ) : null}
+              {policySummary.missingNominee > 0 ? (
+                <Badge tone="warn">
+                  <AlertTriangle size={10} /> {policySummary.missingNominee} missing
+                  nominee
+                </Badge>
+              ) : null}
+            </div>
+
+            {activePolicies.length > 0 ? (
+              <div className="emergency-shortcuts-wrap no-print">
+                <span className="emergency-shortcuts-label">Jump directly to a policy:</span>
+                <div className="emergency-shortcut-chips">
+                  {activePolicies.map((pol) => (
+                    <button
+                      key={pol.id}
+                      type="button"
+                      className="emergency-shortcut-chip"
+                      onClick={() => onNavigate({ page: 'insurance', id: pol.id })}
+                    >
+                      <span>{pol.policyName}</span>
+                      <ArrowRight size={12} aria-hidden="true" />
+                    </button>
+                  ))}
                 </div>
-                <span className="emergency-drive-ref">
-                  <HardDrive size={11} /> {doc.driveFolder}/{doc.fileName}
+              </div>
+            ) : null}
+
+            <div className="emergency-step-footer no-print">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => onNavigate({ page: 'insurance' })}
+              >
+                Open Insurance <ArrowRight size={14} />
+              </Button>
+            </div>
+          </div>
+        </article>
+
+        {/* STEP 3: Loans */}
+        <article className="emergency-step-card">
+          <div className="emergency-step-rail">
+            <span className="emergency-step-num is-indigo">3</span>
+            <span className="emergency-step-line" aria-hidden="true" />
+          </div>
+
+          <div className="emergency-step-content">
+            <div className="emergency-step-head">
+              <div>
+                <span className="emergency-step-kicker">Step 3 · Liabilities &amp; EMIs</span>
+                <h2 className="emergency-step-title">
+                  Check active Loans, EMIs &amp; linked loan cover
+                </h2>
+              </div>
+              <span className="emergency-step-badge-icon is-indigo" aria-hidden="true">
+                <Landmark size={17} />
+              </span>
+            </div>
+
+            <p className="emergency-step-desc">
+              Open <strong>Loans</strong> to check which bank account pays each monthly
+              EMI, whether a credit-life policy covers the loan, and where the sanction
+              letter and List of Original Papers (LOD) are stored.
+            </p>
+
+            <div className="emergency-step-summary-row">
+              <Badge tone={activeLoans.length > 0 ? 'neutral' : 'active'}>
+                {activeLoans.length > 0
+                  ? `${activeLoans.length} active ${activeLoans.length === 1 ? 'loan' : 'loans'}`
+                  : 'No active loans'}
+              </Badge>
+              {loanSummary.totalEmi > 0 ? (
+                <Badge tone="neutral">
+                  EMIs ~{formatINR(loanSummary.totalEmi)}/mo
+                </Badge>
+              ) : null}
+              {loanSummary.coveredCount > 0 ? (
+                <Badge tone="active">
+                  <ShieldCheck size={10} /> {loanSummary.coveredCount} with loan cover
+                </Badge>
+              ) : null}
+            </div>
+
+            {activeLoans.length > 0 ? (
+              <div className="emergency-shortcuts-wrap no-print">
+                <span className="emergency-shortcuts-label">Jump directly to a loan:</span>
+                <div className="emergency-shortcut-chips">
+                  {activeLoans.map((loan) => (
+                    <button
+                      key={loan.id}
+                      type="button"
+                      className="emergency-shortcut-chip"
+                      onClick={() => onNavigate({ page: 'loans', id: loan.id })}
+                    >
+                      <span>{loan.name}</span>
+                      <ArrowRight size={12} aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="emergency-step-footer no-print">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onNavigate({ page: 'loans' })}
+              >
+                Open Loans <ArrowRight size={14} />
+              </Button>
+            </div>
+          </div>
+        </article>
+
+        {/* STEP 4: Investments */}
+        <article className="emergency-step-card">
+          <div className="emergency-step-rail">
+            <span className="emergency-step-num is-teal">4</span>
+            <span className="emergency-step-line" aria-hidden="true" />
+          </div>
+
+          <div className="emergency-step-content">
+            <div className="emergency-step-head">
+              <div>
+                <span className="emergency-step-kicker">Step 4 · Accounts &amp; Statements</span>
+                <h2 className="emergency-step-title">
+                  Locate Investment platforms &amp; nominees
+                </h2>
+              </div>
+              <span className="emergency-step-badge-icon is-teal" aria-hidden="true">
+                <TrendingUp size={17} />
+              </span>
+            </div>
+
+            <p className="emergency-step-desc">
+              Open <strong>Investments</strong> to see every brokerage, mutual fund AMC,
+              bank FD, or retirement account (EPF/PPF/NPS), along with each holding&apos;s
+              masked folio reference, nominee note, and how to download official statements.
+            </p>
+
+            <div className="emergency-step-summary-row">
+              <Badge tone="neutral">
+                {activeInvestments.length} active{' '}
+                {activeInvestments.length === 1 ? 'holding' : 'holdings'}
+              </Badge>
+              {investmentPlatforms.length > 0 ? (
+                <Badge tone="neutral">
+                  {investmentPlatforms.length}{' '}
+                  {investmentPlatforms.length === 1 ? 'platform' : 'platforms'}
+                  {investmentPlatforms.length <= 3
+                    ? `: ${investmentPlatforms.join(', ')}`
+                    : ''}
+                </Badge>
+              ) : null}
+            </div>
+
+            <div className="emergency-step-footer no-print">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onNavigate({ page: 'investments' })}
+              >
+                Open Investments <ArrowRight size={14} />
+              </Button>
+            </div>
+          </div>
+        </article>
+
+        {/* STEP 5: Documents Vault & Follow-ups */}
+        <article className="emergency-step-card is-last">
+          <div className="emergency-step-rail">
+            <span className="emergency-step-num is-slate">5</span>
+          </div>
+
+          <div className="emergency-step-content">
+            <div className="emergency-step-head">
+              <div>
+                <span className="emergency-step-kicker">Step 5 · Original PDFs &amp; Follow-ups</span>
+                <h2 className="emergency-step-title">
+                  Open original documents in Google Drive
+                </h2>
+              </div>
+              <span className="emergency-step-badge-icon is-slate" aria-hidden="true">
+                <FolderLock size={17} />
+              </span>
+            </div>
+
+            <p className="emergency-step-desc">
+              Uploaded PDFs (policy bonds, loan sanction letters, LODs, and receipts) are
+              attached inside each Loan and Insurance detail page — and backed up inside
+              your shared Google Drive folder below.
+            </p>
+
+            <div className="emergency-drive-summary-box">
+              <div className="flex-row" style={{ gap: 8, minWidth: 0 }}>
+                <HardDrive size={15} className="text-positive" aria-hidden="true" />
+                <span className="emergency-drive-path-label">
+                  /{workspace.household.drive.rootFolderName}
                 </span>
               </div>
-            ))
-          )}
-        </div>
-      </Card>
+              <div className="flex-row flex-wrap" style={{ gap: 6 }}>
+                <Badge
+                  tone={workspace.household.drive.connected ? 'active' : 'stale'}
+                >
+                  {workspace.household.drive.connected
+                    ? 'Drive connected'
+                    : 'Not connected'}
+                </Badge>
+                <Badge tone="neutral">
+                  {workspace.documents.length}{' '}
+                  {workspace.documents.length === 1 ? 'file linked' : 'files linked'}
+                </Badge>
+              </div>
+            </div>
 
-      {/* Edit 'What to do first' modal (Owner only) */}
+            <div className="emergency-step-footer no-print">
+              {driveFolderUrl ? (
+                <a
+                  href={driveFolderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <HardDrive size={14} /> Open Google Drive folder
+                  <ExternalLink size={12} />
+                </a>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onNavigate({ page: 'settings', tab: 'integrations' })}
+                >
+                  Drive settings <ArrowRight size={14} />
+                </Button>
+              )}
+
+              {openTasksCount > 0 ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onNavigate({ page: 'tasks' })}
+                >
+                  <CheckSquare size={14} /> Check {openTasksCount} open{' '}
+                  {openTasksCount === 1 ? 'task' : 'tasks'}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </article>
+      </div>
+
+      {/* Edit 'Read this first' note modal (Owner only) */}
       <Modal
         open={editNoteOpen}
         onClose={() => setEditNoteOpen(false)}
-        title="Edit 'What to do first' note"
+        title="Edit 'Read this first' note"
         subtitle="Keep this calm, specific, and easy for family to follow"
         footer={
           <>
@@ -515,11 +637,16 @@ export function EmergencyView({ onNavigate }: EmergencyViewProps) {
       >
         <TextAreaField
           id="em-note-edit"
-          label="Priority steps for your family"
+          label="Personal instructions for your family"
           value={draftNote}
           onChange={(e) => setDraftNote(e.target.value)}
           style={{ minHeight: 200 }}
           help="Never include internet banking passwords, ATM PINs, OTPs, or CVVs."
+          warning={
+            containsSensitiveCredentialHint(draftNote)
+              ? 'Possible password, PIN, or OTP detected — remove credentials before saving.'
+              : undefined
+          }
         />
       </Modal>
     </div>
