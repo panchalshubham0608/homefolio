@@ -1,9 +1,193 @@
+/* Investment & Stock Detail View — Airy Modern Detail Language */
+
+.inv-detail-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 88% 10%, rgba(56, 189, 248, 0.14), transparent 46%),
+    radial-gradient(circle at 12% 92%, rgba(20, 184, 166, 0.14), transparent 48%),
+    linear-gradient(135deg, #ffffff 0%, #f4fdfb 58%, #f5f8ff 100%);
+  border: 1px solid #d5eee9;
+  padding: 22px 24px;
+  box-shadow: 0 12px 28px -16px rgba(13, 148, 136, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.inv-detail-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.inv-detail-identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.inv-detail-medallion {
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  background: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 850;
+  flex-shrink: 0;
+}
+
+.inv-detail-values-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
 .inv-hero-value {
-  font-size: 1.95rem;
-  font-weight: 750;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
+  font-size: clamp(1.85rem, 5vw, 2.45rem);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
   font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.inv-detail-quote-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 15px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+}
+
+.inv-detail-quote-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.inv-detail-quote-price {
+  font-size: 1.18rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.inv-detail-dock {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.inv-detail-dock-cell {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  border-radius: 13px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inv-detail-dock-label {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.inv-detail-dock-val {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+/* 52-Week Range Bar */
+.inv-range-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 170px;
+  flex: 0 1 240px;
+}
+
+.inv-range-track {
+  position: relative;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: #e2e8f0;
+}
+
+.inv-range-dot {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #0d9488;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.4);
+  transform: translate(-50%, -50%);
+}
+
+.inv-range-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.69rem;
+  color: var(--ink-muted);
+}
+
+/* Stock Lot Ledger Table / List */
+.lot-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.69rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.lot-type-badge.is-buy {
+  background: #f0fdfa;
+  color: #0f766e;
+  border: 1px solid #99f6e4;
+}
+
+.lot-type-badge.is-rsu_vest,
+.lot-type-badge.is-espp {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.lot-type-badge.is-bonus {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
+.lot-type-badge.is-sell {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
 }
 
 .snapshot-chart-wrap {
@@ -52,4 +236,15 @@
 .inv-doc-btn:hover {
   border-color: var(--brand-border);
   background: var(--brand-soft);
+}
+
+@media (max-width: 720px) {
+  .inv-detail-hero {
+    padding: 17px 16px;
+    border-radius: 18px;
+  }
+
+  .inv-detail-dock {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

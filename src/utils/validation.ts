@@ -162,3 +162,74 @@ export function splitCommaList(raw: string): string[] {
     .map((item) => item.trim())
     .filter(Boolean);
 }
+
+const STOCK_SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9.&_-]{0,19}$/;
+const YAHOO_SYMBOL_PATTERN = /^[A-Z0-9^][A-Z0-9.&=_-]{0,23}$/;
+
+export function normalizeStockSymbol(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/\.(NS|BO)$/i, '')
+    .replace(/\s+/g, '');
+}
+
+export function isValidStockSymbol(symbol: string): boolean {
+  const cleaned = normalizeStockSymbol(symbol);
+  return STOCK_SYMBOL_PATTERN.test(cleaned);
+}
+
+export function isValidYahooSymbol(yahooSymbol: string): boolean {
+  return YAHOO_SYMBOL_PATTERN.test(yahooSymbol.trim().toUpperCase());
+}
+
+export function buildYahooSymbol(
+  rawSymbol: string,
+  exchange: 'NSE' | 'BSE' | 'NASDAQ' | 'NYSE'
+): string {
+  const base = normalizeStockSymbol(rawSymbol);
+  if (!base) return '';
+  if (exchange === 'NSE') return `${base}.NS`;
+  if (exchange === 'BSE') return `${base}.BO`;
+  // US tickers on Yahoo Finance use hyphens for class shares (e.g. BRK.B -> BRK-B)
+  return base.replace(/\./g, '-');
+}
+
+/**
+ * Validates a user-provided Market Data Proxy URL.
+ * Enforces HTTPS-only origin and blocks loopback/private/link-local hostnames
+ * to prevent accidental SSRF or mixed-content credential leaks.
+ */
+export function isValidMarketProxyUrl(raw: string): { valid: true; normalized: string } | { valid: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: true, normalized: '' };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: 'Enter a valid HTTPS URL (e.g. https://homefolio-quotes.your-name.workers.dev).' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { valid: false, error: 'Market proxy URL must use HTTPS.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, error: 'Do not include credentials in the URL.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === '::1' ||
+    host === '0.0.0.0'
+  ) {
+    return { valid: false, error: 'Use a public HTTPS host for your market quote proxy.' };
+  }
+  const normalized = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  return { valid: true, normalized };
+}

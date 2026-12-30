@@ -16,11 +16,14 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
+  TrendingUp,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
+import { useMarketQuotes } from '../../context/MarketQuotesContext';
 import { MEMBER_ROLE_LABELS } from '../../data/labels';
+import { isValidMarketProxyUrl } from '../../utils/validation';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { validateVaultPassphrase } from '../../services/vaultCrypto';
 import { suggestPasskeyDeviceLabel } from '../../services/vaultPasskey';
@@ -96,13 +99,27 @@ export function SettingsView({
   } = useHousehold();
 
   const pwa = usePwaInstall();
+  const { proxyMode, testProxyUrl, refreshQuotes } = useMarketQuotes();
 
   const [hhName, setHhName] = useState(workspace.household.name);
   const [savedProfile, setSavedProfile] = useState(false);
 
+  const [marketProxyInput, setMarketProxyInput] = useState(
+    workspace.household.settings.marketDataProxyUrl ?? ''
+  );
+  const [marketProxyStatus, setMarketProxyStatus] = useState<{
+    tone: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [marketProxyTesting, setMarketProxyTesting] = useState(false);
+
   useEffect(() => {
     setHhName(workspace.household.name);
   }, [workspace.household.id, workspace.household.name]);
+
+  useEffect(() => {
+    setMarketProxyInput(workspace.household.settings.marketDataProxyUrl ?? '');
+  }, [workspace.household.id, workspace.household.settings.marketDataProxyUrl]);
 
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<EmergencyContact | undefined>();
@@ -162,6 +179,53 @@ export function SettingsView({
     updateHouseholdMeta({ name: hhName });
     setSavedProfile(true);
     window.setTimeout(() => setSavedProfile(false), 2000);
+  };
+
+  const handleSaveMarketProxy = (e: FormEvent) => {
+    e.preventDefault();
+    setMarketProxyStatus(null);
+    const check = isValidMarketProxyUrl(marketProxyInput);
+    if (!check.valid) {
+      setMarketProxyStatus({ tone: 'err', text: check.error });
+      return;
+    }
+    updateSettings({
+      marketDataProxyUrl: check.normalized || undefined,
+    });
+    setMarketProxyInput(check.normalized);
+    setMarketProxyStatus({
+      tone: 'ok',
+      text: check.normalized
+        ? 'Market quote proxy saved for your household. Refreshing live quotes…'
+        : 'Custom market quote proxy cleared.',
+    });
+    window.setTimeout(() => {
+      void refreshQuotes();
+    }, 150);
+  };
+
+  const handleTestMarketProxy = async () => {
+    setMarketProxyStatus(null);
+    const check = isValidMarketProxyUrl(marketProxyInput);
+    if (!check.valid || !check.normalized) {
+      setMarketProxyStatus({
+        tone: 'err',
+        text: check.valid
+          ? 'Enter your deployed HTTPS worker URL first.'
+          : check.error,
+      });
+      return;
+    }
+    setMarketProxyTesting(true);
+    try {
+      const res = await testProxyUrl(check.normalized);
+      setMarketProxyStatus({
+        tone: res.ok ? 'ok' : 'err',
+        text: res.message,
+      });
+    } finally {
+      setMarketProxyTesting(false);
+    }
   };
 
   const handleJoinSubmit = async (e: FormEvent) => {
@@ -731,10 +795,120 @@ export function SettingsView({
         </Card>
       ) : null}
 
-      {/* TAB 3: Document Storage (plain-language Google Drive connection) */}
+      {/* TAB 3: Document Storage & Live Market Feed */}
       {currentTab === 'integrations' ? (
         <div className="stack-md">
           <DriveConnectCard variant="settings" />
+
+          <Card className="integration-card">
+            <div className="flex-between flex-wrap settings-card-split">
+              <div className="flex-row settings-row-main">
+                <TrendingUp size={19} className="text-positive" style={{ flexShrink: 0 }} />
+                <div className="settings-row-body">
+                  <h2 className="card-title">Live Stock Prices (NSE, BSE &amp; US)</h2>
+                  <p className="card-subtitle">
+                    {proxyMode === 'custom'
+                      ? 'Connected to your household quote worker'
+                      : proxyMode === 'env'
+                        ? 'Connected via build-time quote worker'
+                        : proxyMode === 'dev_proxy'
+                          ? 'Active via local development market proxy (127.0.0.1)'
+                          : 'Configure your authenticated quote worker for GitHub Pages'}
+                  </p>
+                </div>
+              </div>
+              <Badge
+                tone={
+                  proxyMode === 'unconfigured'
+                    ? 'warn'
+                    : 'active'
+                }
+              >
+                {proxyMode === 'custom'
+                  ? 'Connected'
+                  : proxyMode === 'env'
+                    ? 'Active'
+                    : proxyMode === 'dev_proxy'
+                      ? 'Local proxy'
+                      : 'Setup optional'}
+              </Badge>
+            </div>
+            <ul className="integration-list">
+              <li>
+                Live prices are fetched <strong>only while you are signed in</strong> with
+                your vault unlocked — never on signed-out screens.
+              </li>
+              <li>
+                Only ticker symbols (e.g. <code>RELIANCE.NS</code>, <code>GOOGL</code>) are
+                sent; your share counts and portfolio value stay encrypted in your browser.
+              </li>
+              <li>
+                For GitHub Pages, deploy the included Cloudflare Worker in{' '}
+                <code>workers/market-proxy/</code> and paste its HTTPS URL below.
+              </li>
+            </ul>
+
+            {canWrite ? (
+              <form
+                className="stack-sm"
+                style={{ marginTop: 12 }}
+                onSubmit={handleSaveMarketProxy}
+                noValidate
+              >
+                <TextField
+                  id="settings-market-proxy"
+                  label="Authenticated Quote Proxy URL (HTTPS)"
+                  type="url"
+                  placeholder="https://homefolio-market-proxy.your-name.workers.dev"
+                  value={marketProxyInput}
+                  onChange={(e) => setMarketProxyInput(e.target.value)}
+                  help="Optional locally; required on static GitHub Pages if VITE_MARKET_DATA_URL isn't set in GitHub Actions."
+                />
+                <div className="flex-row flex-wrap" style={{ gap: 8 }}>
+                  <Button variant="primary" size="sm" type="submit">
+                    Save proxy URL
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    disabled={marketProxyTesting || !marketProxyInput.trim()}
+                    onClick={() => void handleTestMarketProxy()}
+                  >
+                    {marketProxyTesting ? 'Testing…' : 'Test connection'}
+                  </Button>
+                  {workspace.household.settings.marketDataProxyUrl ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => {
+                        setMarketProxyInput('');
+                        updateSettings({ marketDataProxyUrl: undefined });
+                        setMarketProxyStatus({
+                          tone: 'ok',
+                          text: 'Cleared custom proxy URL.',
+                        });
+                      }}
+                    >
+                      Clear
+                    </Button>
+                  ) : null}
+                </div>
+                {marketProxyStatus ? (
+                  <div
+                    role="status"
+                    className={`badge ${
+                      marketProxyStatus.tone === 'ok' ? 'badge-active' : 'badge-danger'
+                    }`}
+                    style={{ alignSelf: 'flex-start', padding: '6px 10px' }}
+                  >
+                    {marketProxyStatus.text}
+                  </div>
+                ) : null}
+              </form>
+            ) : null}
+          </Card>
 
           <Card className="integration-card">
             <div className="flex-between flex-wrap settings-card-split">

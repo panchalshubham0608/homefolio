@@ -119,8 +119,13 @@ import type {
   OwnerLabel,
   PasskeyWrappedSlot,
   Reminder,
+  StockLot,
   VaultStatus,
 } from '../types/finance';
+import {
+  computeStockPositionFromLots,
+  DEFAULT_USD_INR_FALLBACK,
+} from '../features/investments/stockMath';
 import { todayISO } from '../utils/format';
 import { generateInviteCode, generateSecureId } from '../utils/validation';
 
@@ -334,6 +339,24 @@ interface HouseholdContextValue {
   toggleArchiveInvestment: (id: string) => void;
   deleteInvestment: (id: string) => void;
   addInvestmentSnapshot: (input: NewSnapshotInput) => void;
+  addStockLot: (
+    investmentId: string,
+    lot: Omit<StockLot, 'id'>,
+    livePriceHint?: { price?: number; fxRate?: number }
+  ) => void;
+  updateStockLot: (
+    investmentId: string,
+    lotId: string,
+    updates: Partial<Omit<StockLot, 'id'>>,
+    livePriceHint?: { price?: number; fxRate?: number }
+  ) => void;
+  deleteStockLot: (
+    investmentId: string,
+    lotId: string,
+    livePriceHint?: { price?: number; fxRate?: number }
+  ) => void;
+  convertStockToLotMode: (investmentId: string, openingDate?: string) => void;
+  getFirebaseIdToken: () => Promise<string | null>;
   // Documents (Google Drive metadata persisted in Firestore)
   addDocument: (input: NewDocumentInput) => HouseholdDocument;
   replaceDocumentFile: (
@@ -2247,30 +2270,36 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
         updatedAt: today,
         updatedBy: actorName,
       };
-      const firstSnapshot: InvestmentSnapshot = {
-        id: generateSecureId('snap'),
-        investmentId: inv.id,
-        date: inv.valuationDate || today,
-        investedAmount: inv.investedAmount,
-        currentValue: inv.currentValue,
-        units: inv.units,
-        source: inv.valuationSource || 'Initial manual entry',
-        notes: 'Initial recorded valuation snapshot.',
-        createdBy: actorName,
-        createdAt: today,
-      };
+      const firstSnapshot: InvestmentSnapshot | null = inv.stock
+        ? null
+        : {
+            id: generateSecureId('snap'),
+            investmentId: inv.id,
+            date: inv.valuationDate || today,
+            investedAmount: inv.investedAmount,
+            currentValue: inv.currentValue,
+            units: inv.units,
+            source: inv.valuationSource || 'Initial manual entry',
+            notes: 'Initial recorded valuation snapshot.',
+            createdBy: actorName,
+            createdAt: today,
+          };
       if (canWrite) {
         setWorkspace((prev) => ({
           ...prev,
           investments: [inv, ...prev.investments],
-          investmentSnapshots: [firstSnapshot, ...prev.investmentSnapshots],
+          investmentSnapshots: firstSnapshot
+            ? [firstSnapshot, ...prev.investmentSnapshots]
+            : prev.investmentSnapshots,
         }));
         if (activeHouseholdId) {
           const dek = vaultKeyRef.current;
           runPersist(
             Promise.all([
               saveInvestmentDoc(activeHouseholdId, inv, dek),
-              saveInvestmentSnapshotDoc(activeHouseholdId, firstSnapshot, dek),
+              ...(firstSnapshot
+                ? [saveInvestmentSnapshotDoc(activeHouseholdId, firstSnapshot, dek)]
+                : []),
             ]),
             'Failed to save investment.'
           );
@@ -2422,6 +2451,179 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     },
     [actorName, canWrite, activeHouseholdId, runPersist]
   );
+
+  const persistStockLotsUpdate = useCallback(
+    (
+      investmentId: string,
+      computeNextLots: (existing: Investment) => StockLot[] | null,
+      livePriceHint?: { price?: number; fxRate?: number }
+    ) => {
+      if (!canWrite) return;
+      const existing = workspaceRef.current.investments.find((i) => i.id === investmentId);
+      if (!existing || !existing.stock) return;
+      const nextLots = computeNextLots(existing);
+      if (!nextLots) return;
+
+      const today = todayISO();
+      const pos = computeStockPositionFromLots(nextLots);
+      const isUsd = existing.stock.currency === 'USD';
+      const fxRate = isUsd
+        ? livePriceHint?.fxRate && livePriceHint.fxRate > 0
+          ? livePriceHint.fxRate
+          : existing.stock.lastKnownFxRate && existing.stock.lastKnownFxRate > 0
+            ? existing.stock.lastKnownFxRate
+            : DEFAULT_USD_INR_FALLBACK
+        : 1;
+      const unitPrice =
+        livePriceHint?.price && livePriceHint.price > 0
+          ? livePriceHint.price
+          : existing.stock.lastKnownPrice && existing.stock.lastKnownPrice > 0
+            ? existing.stock.lastKnownPrice
+            : pos.avgBuyPriceNative ?? 0;
+
+      const investedAmount =
+        pos.totalInvestedNative !== null
+          ? Math.round(pos.totalInvestedNative * fxRate)
+          : null;
+      const currentValue = Math.round(pos.netShares * unitPrice * fxRate);
+
+      const updated: Investment = {
+        ...existing,
+        units: pos.netShares,
+        investedAmount,
+        currentValue,
+        valuationDate: today,
+        stock: {
+          ...existing.stock,
+          entryMode: 'lots',
+          lots: nextLots,
+          averageBuyPrice: pos.avgBuyPriceNative ?? undefined,
+          ...(livePriceHint?.price && livePriceHint.price > 0
+            ? {
+                lastKnownPrice: livePriceHint.price,
+                lastKnownPriceAt: new Date().toISOString(),
+              }
+            : {}),
+          ...(isUsd && livePriceHint?.fxRate && livePriceHint.fxRate > 0
+            ? { lastKnownFxRate: livePriceHint.fxRate }
+            : {}),
+        },
+        updatedAt: today,
+        updatedBy: actorName,
+      };
+
+      setWorkspace((prev) => ({
+        ...prev,
+        investments: prev.investments.map((i) => (i.id === investmentId ? updated : i)),
+      }));
+      if (activeHouseholdId) {
+        runPersist(
+          saveInvestmentDoc(activeHouseholdId, updated, vaultKeyRef.current),
+          'Failed to save stock transaction lot.'
+        );
+      }
+    },
+    [actorName, canWrite, activeHouseholdId, runPersist]
+  );
+
+  const addStockLot = useCallback(
+    (
+      investmentId: string,
+      lot: Omit<StockLot, 'id'>,
+      livePriceHint?: { price?: number; fxRate?: number }
+    ) => {
+      persistStockLotsUpdate(
+        investmentId,
+        (existing) => {
+          const stock = existing.stock!;
+          const baseLots =
+            stock.entryMode === 'simple' &&
+            stock.lots.length === 0 &&
+            (existing.units ?? 0) > 0
+              ? [
+                  {
+                    id: generateSecureId('lot'),
+                    type: 'buy' as const,
+                    date: existing.valuationDate || existing.createdAt || todayISO(),
+                    shares: existing.units ?? 0,
+                    pricePerShare: stock.averageBuyPrice ?? 0,
+                    notes: 'Opening balance converted from quick entry',
+                  },
+                ]
+              : stock.lots;
+          return [...baseLots, { ...lot, id: generateSecureId('lot') }];
+        },
+        livePriceHint
+      );
+    },
+    [persistStockLotsUpdate]
+  );
+
+  const updateStockLot = useCallback(
+    (
+      investmentId: string,
+      lotId: string,
+      updates: Partial<Omit<StockLot, 'id'>>,
+      livePriceHint?: { price?: number; fxRate?: number }
+    ) => {
+      persistStockLotsUpdate(
+        investmentId,
+        (existing) => {
+          const stock = existing.stock!;
+          return stock.lots.map((l) => (l.id === lotId ? { ...l, ...updates } : l));
+        },
+        livePriceHint
+      );
+    },
+    [persistStockLotsUpdate]
+  );
+
+  const deleteStockLot = useCallback(
+    (
+      investmentId: string,
+      lotId: string,
+      livePriceHint?: { price?: number; fxRate?: number }
+    ) => {
+      persistStockLotsUpdate(
+        investmentId,
+        (existing) => existing.stock!.lots.filter((l) => l.id !== lotId),
+        livePriceHint
+      );
+    },
+    [persistStockLotsUpdate]
+  );
+
+  const convertStockToLotMode = useCallback(
+    (investmentId: string, openingDate?: string) => {
+      persistStockLotsUpdate(investmentId, (existing) => {
+        const stock = existing.stock!;
+        if (stock.entryMode === 'lots' && stock.lots.length > 0) return null;
+        const shares = existing.units ?? 0;
+        if (shares <= 0) return [];
+        return [
+          {
+            id: generateSecureId('lot'),
+            type: 'buy',
+            date: openingDate || existing.valuationDate || todayISO(),
+            shares,
+            pricePerShare: stock.averageBuyPrice ?? 0,
+            notes: 'Opening holding converted from quick entry',
+          },
+        ];
+      });
+    },
+    [persistStockLotsUpdate]
+  );
+
+  const getFirebaseIdToken = useCallback(async (): Promise<string | null> => {
+    const fbUser = firebaseUserRef.current;
+    if (!fbUser) return null;
+    try {
+      return await fbUser.getIdToken();
+    } catch {
+      return null;
+    }
+  }, []);
 
   // Documents CRUD (metadata in Firestore; binary files wired with Google Drive later)
   const addDocument = useCallback(
@@ -3579,6 +3781,11 @@ export function HouseholdProvider({ children }: { children: ReactNode }) {
     toggleArchiveInvestment,
     deleteInvestment,
     addInvestmentSnapshot,
+    addStockLot,
+    updateStockLot,
+    deleteStockLot,
+    convertStockToLotMode,
+    getFirebaseIdToken,
     addDocument,
     replaceDocumentFile,
     updateDocumentLinks,

@@ -79,6 +79,8 @@ export interface HouseholdSettings {
   emergencyWhatToDoFirst: string;
   emergencyLastReviewedDate: string;
   emergencyReviewedBy: string;
+  /** Optional HTTPS URL for the household's authenticated market quote proxy worker. */
+  marketDataProxyUrl?: string;
 }
 
 export interface EncryptedEnvelope {
@@ -330,6 +332,71 @@ export type ContributionFrequency =
   | 'annual'
   | 'irregular';
 
+export type StockExchange = 'NSE' | 'BSE' | 'NASDAQ' | 'NYSE';
+
+export type StockCurrency = 'INR' | 'USD';
+
+export type StockLotType = 'buy' | 'sell' | 'rsu_vest' | 'espp' | 'bonus';
+
+export interface StockLot {
+  id: string;
+  type: StockLotType;
+  date: string; // YYYY-MM-DD
+  shares: number; // Positive share/unit count; sell reduces net shares
+  pricePerShare: number; // Execution / FMV price per share in native stock currency
+  fees?: number; // Optional brokerage/STT/fees in native currency
+  notes?: string;
+}
+
+export interface StockMetadata {
+  symbol: string; // Clean exchange ticker without suffix (e.g. RELIANCE, TCS, GOOGL)
+  yahooSymbol: string; // Canonical Yahoo Finance symbol (e.g. RELIANCE.NS, TCS.BO, GOOGL)
+  exchange: StockExchange;
+  currency: StockCurrency; // INR for NSE/BSE, USD for NASDAQ/NYSE
+  companyName: string;
+  sector?: string;
+  entryMode: 'lots' | 'simple';
+  lots: StockLot[];
+  /** Weighted average buy price in native currency (used directly in simple mode, cached in lot mode). */
+  averageBuyPrice?: number;
+  /** Last known market price per share in native currency (offline/closed-market fallback). */
+  lastKnownPrice?: number;
+  lastKnownPriceAt?: string; // ISO timestamp
+  lastKnownPrevClose?: number;
+  /** Last known USD -> INR FX rate used for US stocks. */
+  lastKnownFxRate?: number;
+}
+
+export interface LiveStockQuote {
+  yahooSymbol: string;
+  symbol: string;
+  shortName?: string;
+  currency: StockCurrency;
+  exchangeName?: string;
+  price: number;
+  previousClose: number | null;
+  change: number | null;
+  changePercent: number | null;
+  dayHigh?: number | null;
+  dayLow?: number | null;
+  fiftyTwoWeekHigh?: number | null;
+  fiftyTwoWeekLow?: number | null;
+  marketState?: string; // REGULAR, PRE, POST, CLOSED, etc.
+  marketTime?: string; // ISO timestamp
+  fetchedAt: string; // ISO timestamp
+}
+
+export interface StockSearchResult {
+  symbol: string;
+  yahooSymbol: string;
+  exchange: StockExchange;
+  currency: StockCurrency;
+  companyName: string;
+  sector?: string;
+  instrumentType?: 'EQUITY' | 'ETF';
+  source: 'catalog' | 'live';
+}
+
 export interface Investment extends AuditMeta {
   id: string;
   name: string;
@@ -337,9 +404,10 @@ export interface Investment extends AuditMeta {
   provider: string;
   accountFolio: string; // Masked by default
   ownerLabelId: string;
+  ownerMemberUids?: string[]; // Active household member UIDs owning this holding
   goalTag?: string;
-  investedAmount: number | null; // Null when unknown; gain/loss only computed when present
-  currentValue: number;
+  investedAmount: number | null; // Null when unknown; gain/loss only computed when present (in INR)
+  currentValue: number; // Latest INR value (synced from live/last-known price for stocks, or manual snapshot)
   valuationDate: string;
   valuationSource: string;
   units?: number;
@@ -350,6 +418,8 @@ export interface Investment extends AuditMeta {
   nomineeNotes?: string;
   statementLocation?: string;
   notes?: string;
+  /** Present for live-tracked stock/ETF holdings. */
+  stock?: StockMetadata;
   flaggedForReview: boolean;
   status: RecordStatus;
 }

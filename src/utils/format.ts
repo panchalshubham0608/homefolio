@@ -6,6 +6,26 @@ const exactInrFormatter = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0,
 });
 
+const preciseInrFormatter = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const exactUsdFormatter = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const compactUsdFormatter = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 0,
+});
+
 const dateShortFormatter = new Intl.DateTimeFormat('en-IN', {
   day: '2-digit',
   month: 'short',
@@ -44,9 +64,63 @@ export function formatSignedINR(amount: number, compact = false): string {
   return `${prefix}${formatINR(amount, compact)}`;
 }
 
+export function formatUSD(amount: number, decimals: 0 | 2 = 2): string {
+  if (!Number.isFinite(amount)) return '—';
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? '−' : '';
+  const fmt = decimals === 0 ? compactUsdFormatter : exactUsdFormatter;
+  return `${sign}${fmt.format(abs)}`;
+}
+
+export function formatSignedUSD(amount: number, decimals: 0 | 2 = 2): string {
+  if (!Number.isFinite(amount)) return '—';
+  const prefix = amount > 0 ? '+' : '';
+  return `${prefix}${formatUSD(amount, decimals)}`;
+}
+
+export function formatSharePrice(price: number, currency: 'INR' | 'USD'): string {
+  if (!Number.isFinite(price)) return '—';
+  const abs = Math.abs(price);
+  const sign = price < 0 ? '−' : '';
+  if (currency === 'USD') {
+    return `${sign}${exactUsdFormatter.format(abs)}`;
+  }
+  return `${sign}${preciseInrFormatter.format(abs)}`;
+}
+
+export function formatShares(shares: number): string {
+  if (!Number.isFinite(shares)) return '0';
+  const rounded = Math.round(shares * 10000) / 10000;
+  return rounded.toLocaleString('en-IN', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 4,
+  });
+}
+
 export function formatPercent(value: number, decimals = 1): string {
   if (!Number.isFinite(value)) return '—';
   return `${value.toFixed(decimals)}%`;
+}
+
+export function formatSignedPercent(value: number, decimals = 2): string {
+  if (!Number.isFinite(value)) return '—';
+  const prefix = value > 0 ? '+' : value < 0 ? '−' : '';
+  return `${prefix}${Math.abs(value).toFixed(decimals)}%`;
+}
+
+export function formatQuoteAge(isoTimestamp?: string): string {
+  if (!isoTimestamp) return 'Not synced';
+  const parsed = new Date(isoTimestamp);
+  if (Number.isNaN(parsed.getTime())) return 'Not synced';
+  const diffSec = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 1000));
+  if (diffSec < 15) return 'Just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `${diffDays}d ago`;
 }
 
 export function parseISODate(iso?: string): Date | null {

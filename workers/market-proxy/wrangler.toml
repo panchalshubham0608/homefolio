@@ -1,0 +1,9 @@
+name = "homefolio-market-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Set your Firebase project ID (matches VITE_FIREBASE_PROJECT_ID)
+FIREBASE_PROJECT_ID = "your-firebase-project-id"
+# Comma-separated list of trusted origins allowed to call this worker (no trailing slash)
+ALLOWED_ORIGINS = "https://your-username.github.io,http://127.0.0.1:5173"

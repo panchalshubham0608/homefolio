@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { FolderLock, Landmark, Phone, Search, Shield, TrendingUp } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
+import { useMarketQuotes } from '../../context/MarketQuotesContext';
+import { resolveInvestmentValuation } from '../../features/investments/stockMath';
 import type { AppRoute } from '../../types/finance';
 import { formatINR } from '../../utils/format';
 import { Modal } from '../ui/Modal';
@@ -18,6 +20,7 @@ export function GlobalSearchModal({
   onNavigate,
 }: GlobalSearchModalProps) {
   const { workspace } = useHousehold();
+  const { quotesBySymbol, usdInrRate } = useMarketQuotes();
   const [query, setQuery] = useState('');
 
   const results = useMemo(() => {
@@ -50,7 +53,9 @@ export function GlobalSearchModal({
         (i) =>
           i.name.toLowerCase().includes(q) ||
           i.provider.toLowerCase().includes(q) ||
-          (i.goalTag ?? '').toLowerCase().includes(q)
+          (i.goalTag ?? '').toLowerCase().includes(q) ||
+          (i.stock?.symbol ?? '').toLowerCase().includes(q) ||
+          (i.stock?.exchange ?? '').toLowerCase().includes(q)
       ),
       documents: workspace.documents.filter(
         (d) =>
@@ -149,23 +154,35 @@ export function GlobalSearchModal({
           {results.investments.length > 0 ? (
             <div>
               <div className="global-search-group-title">Investments</div>
-              {results.investments.map((inv) => (
-                <button
-                  key={inv.id}
-                  type="button"
-                  className="global-search-row"
-                  onClick={() => go({ page: 'investments', id: inv.id })}
-                >
-                  <TrendingUp size={16} className="text-muted" />
-                  <div style={{ minWidth: 0 }}>
-                    <div className="truncate" style={{ fontWeight: 550, fontSize: '0.87rem' }}>
-                      {inv.name}
+              {results.investments.map((inv) => {
+                const liveVal = resolveInvestmentValuation(
+                  inv,
+                  quotesBySymbol,
+                  usdInrRate
+                );
+                return (
+                  <button
+                    key={inv.id}
+                    type="button"
+                    className="global-search-row"
+                    onClick={() => go({ page: 'investments', id: inv.id })}
+                  >
+                    <TrendingUp size={16} className="text-muted" />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="truncate" style={{ fontWeight: 550, fontSize: '0.87rem' }}>
+                        {inv.stock ? `${inv.stock.symbol} · ${inv.name}` : inv.name}
+                      </div>
+                      <div className="global-search-meta truncate">
+                        {inv.stock ? `${inv.stock.exchange} · ` : ''}
+                        {inv.provider}
+                      </div>
                     </div>
-                    <div className="global-search-meta truncate">{inv.provider}</div>
-                  </div>
-                  <span className="global-search-value">{formatINR(inv.currentValue, true)}</span>
-                </button>
-              ))}
+                    <span className="global-search-value">
+                      {formatINR(liveVal.currentValueINR, true)}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ) : null}
 

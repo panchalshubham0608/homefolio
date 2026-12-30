@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  Activity,
   Bell,
-  FolderLock,
+  Home,
   Landmark,
-  LayoutDashboard,
   LifeBuoy,
   LogOut,
   Plus,
@@ -25,6 +25,7 @@ import './AppShell.css';
 export type QuickAddAction =
   | 'loan'
   | 'policy'
+  | 'stock'
   | 'investment'
   | 'document'
   | 'reminder';
@@ -39,10 +40,10 @@ interface AppShellProps {
 }
 
 const ROUTE_TITLES: Record<AppRoute['page'], { title: string; subtitle: string }> = {
-  overview: { title: 'Overview', subtitle: 'Household snapshot & upcoming actions' },
+  overview: { title: 'Home', subtitle: 'Household snapshot across loans, investments & insurance' },
   loans: { title: 'Loans', subtitle: 'Liabilities, EMI tracking & balance history' },
   insurance: { title: 'Insurance', subtitle: 'Personal, loan-linked & employer cover' },
-  investments: { title: 'Investments', subtitle: 'Manual asset register & valuation history' },
+  investments: { title: 'Investments', subtitle: 'Live stocks & household wealth portfolio' },
   documents: { title: 'Documents', subtitle: 'Private Google Drive household vault' },
   emergency: { title: 'Emergency Guide', subtitle: 'Authenticated read-only family reference' },
   settings: { title: 'Settings', subtitle: 'Household sharing, contacts, export & security' },
@@ -110,15 +111,15 @@ export function AppShell({
     page: AppRoute['page'];
     label: string;
     shortLabel: string;
-    icon: typeof LayoutDashboard;
+    icon: typeof Home;
     badge?: number;
     warn?: boolean;
   }> = [
     {
       page: 'overview',
-      label: 'Overview',
-      shortLabel: 'Overview',
-      icon: LayoutDashboard,
+      label: 'Home',
+      shortLabel: 'Home',
+      icon: Home,
       badge: counts.openReminders || undefined,
     },
     {
@@ -129,25 +130,18 @@ export function AppShell({
       badge: counts.activeLoans || undefined,
     },
     {
-      page: 'insurance',
-      label: 'Insurance',
-      shortLabel: 'Insurance',
-      icon: Shield,
-      badge: counts.expiringPolicies || undefined,
-      warn: counts.expiringPolicies > 0,
-    },
-    {
       page: 'investments',
       label: 'Investments',
       shortLabel: 'Invest',
       icon: TrendingUp,
     },
     {
-      page: 'documents',
-      label: 'Documents',
-      shortLabel: 'Docs',
-      icon: FolderLock,
-      badge: workspace.documents.length || undefined,
+      page: 'insurance',
+      label: 'Insurance',
+      shortLabel: 'Insurance',
+      icon: Shield,
+      badge: counts.expiringPolicies || undefined,
+      warn: counts.expiringPolicies > 0,
     },
   ];
 
@@ -372,17 +366,17 @@ export function AppShell({
                       type="button"
                       className="quick-add-item"
                       role="menuitem"
-                      onClick={() => handleQuickAddClick('investment')}
+                      onClick={() => handleQuickAddClick('stock')}
                     >
-                      <TrendingUp size={16} /> New Investment
+                      <Activity size={16} /> New Stock / ETF (Live)
                     </button>
                     <button
                       type="button"
                       className="quick-add-item"
                       role="menuitem"
-                      onClick={() => handleQuickAddClick('document')}
+                      onClick={() => handleQuickAddClick('investment')}
                     >
-                      <FolderLock size={16} /> Upload to Drive Vault
+                      <TrendingUp size={16} /> New Investment (MF / EPF / FD)
                     </button>
                     <button
                       type="button"
@@ -454,7 +448,7 @@ export function AppShell({
         <main className="page-container">{children}</main>
       </div>
 
-      {/* Mobile Bottom Tab Bar — 5 Primary Modules */}
+      {/* Mobile Bottom Tab Bar — 4 Primary Modules */}
       <nav className="mobile-tabbar" aria-label="Mobile navigation">
         {primaryTabs.map((item) => {
           const Icon = item.icon;

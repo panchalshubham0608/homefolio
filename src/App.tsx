@@ -1,5 +1,6 @@
 import { Suspense, lazy, useState } from 'react';
 import { HouseholdProvider, useHousehold } from './context/HouseholdContext';
+import { MarketQuotesProvider } from './context/MarketQuotesContext';
 import { useRoute } from './hooks/useRoute';
 import { AppShell, type QuickAddAction } from './components/layout/AppShell';
 import { GlobalSearchModal } from './components/layout/GlobalSearchModal';
@@ -16,6 +17,7 @@ import { ReminderFormModal } from './features/dashboard/ReminderFormModal';
 import { UploadDocumentModal } from './features/documents/UploadDocumentModal';
 import { PolicyFormDrawer } from './features/insurance/PolicyFormDrawer';
 import { InvestmentFormDrawer } from './features/investments/InvestmentFormDrawer';
+import { StockFormDrawer } from './features/investments/StockFormDrawer';
 import { LoanFormDrawer } from './features/loans/LoanFormDrawer';
 
 const OnboardingWizard = lazy(() =>
@@ -174,11 +176,20 @@ function HomefolioRouter() {
         />
       ) : null}
 
+      {quickAdd === 'stock' ? (
+        <StockFormDrawer
+          open
+          onClose={() => setQuickAdd(null)}
+          onSaved={(id) => navigate({ page: 'investments', id })}
+        />
+      ) : null}
+
       {quickAdd === 'investment' ? (
         <InvestmentFormDrawer
           open
           onClose={() => setQuickAdd(null)}
           onSaved={(id) => navigate({ page: 'investments', id })}
+          onSwitchToStock={() => setQuickAdd('stock')}
         />
       ) : null}
 
@@ -205,7 +216,9 @@ function HomefolioRouter() {
 export default function App() {
   return (
     <HouseholdProvider>
-      <HomefolioRouter />
+      <MarketQuotesProvider>
+        <HomefolioRouter />
+      </MarketQuotesProvider>
     </HouseholdProvider>
   );
 }

@@ -13,6 +13,9 @@ import type {
   ReminderRecurrence,
   ReminderType,
   RepaymentDebitMode,
+  StockCurrency,
+  StockExchange,
+  StockLotType,
 } from '../types/finance';
 
 export const LOAN_TYPE_LABELS: Record<LoanType, string> = {
@@ -132,6 +135,65 @@ export const CONTRIBUTION_FREQ_LABELS: Record<ContributionFrequency, string> = {
   annual: 'Annual',
   irregular: 'As available',
 };
+
+export const STOCK_EXCHANGE_LABELS: Record<StockExchange, string> = {
+  NSE: 'NSE (India)',
+  BSE: 'BSE (India)',
+  NASDAQ: 'NASDAQ (US)',
+  NYSE: 'NYSE (US)',
+};
+
+export const STOCK_EXCHANGE_SHORT_LABELS: Record<StockExchange, string> = {
+  NSE: 'NSE',
+  BSE: 'BSE',
+  NASDAQ: 'NASDAQ',
+  NYSE: 'NYSE',
+};
+
+export const STOCK_EXCHANGE_CURRENCY: Record<StockExchange, StockCurrency> = {
+  NSE: 'INR',
+  BSE: 'INR',
+  NASDAQ: 'USD',
+  NYSE: 'USD',
+};
+
+export const STOCK_LOT_TYPE_LABELS: Record<StockLotType, string> = {
+  buy: 'Buy',
+  sell: 'Sell',
+  rsu_vest: 'RSU Vest',
+  espp: 'ESPP Purchase',
+  bonus: 'Bonus / Split Shares',
+};
+
+export const STOCK_BROKER_SUGGESTIONS_IN = [
+  'Zerodha Kite',
+  'Groww',
+  'Upstox',
+  'ICICI Direct',
+  'HDFC Sky',
+  'Angel One',
+  'Dhan',
+  'Kotak Neo',
+] as const;
+
+export const STOCK_BROKER_SUGGESTIONS_US = [
+  'Morgan Stanley / E*TRADE',
+  'Charles Schwab',
+  'Fidelity',
+  'INDmoney',
+  'Vested',
+  'Interactive Brokers',
+] as const;
+
+export const INVESTMENT_GOAL_SUGGESTIONS = [
+  'Long-term Wealth',
+  'Retirement',
+  'Child Education',
+  'RSU / Equity Comp',
+  'Home Down Payment',
+  'Emergency Fund',
+  'Diversification',
+] as const;
 
 export const DOCUMENT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
   policy_document: 'Policy Document',

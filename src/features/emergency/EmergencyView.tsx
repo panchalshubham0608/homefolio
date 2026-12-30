@@ -14,13 +14,16 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
+import { useMarketQuotes } from '../../context/MarketQuotesContext';
 import { ASSET_CLASS_LABELS, INSURANCE_TYPE_LABELS } from '../../data/labels';
 import type { AppRoute } from '../../types/finance';
 import {
   formatDate,
   formatINR,
   formatOrdinalDay,
+  formatShares,
 } from '../../utils/format';
+import { resolveInvestmentValuation } from '../investments/stockMath';
 import { toSafeMailtoHref, toSafeTelHref } from '../../utils/validation';
 import { Badge, OwnerChip } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -43,6 +46,7 @@ export function EmergencyView({ onNavigate }: EmergencyViewProps) {
     updateEmergencyNote,
     markEmergencyReviewed,
   } = useHousehold();
+  const { quotesBySymbol, usdInrRate } = useMarketQuotes();
 
   const [editNoteOpen, setEditNoteOpen] = useState(false);
   const [draftNote, setDraftNote] = useState(
@@ -404,12 +408,22 @@ export function EmergencyView({ onNavigate }: EmergencyViewProps) {
               <tbody>
                 {activeInvestments.map((inv) => {
                   const owner = getOwnerLabel(inv.ownerLabelId);
+                  const val = resolveInvestmentValuation(
+                    inv,
+                    quotesBySymbol,
+                    usdInrRate
+                  );
                   return (
                     <tr key={inv.id}>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{inv.name}</div>
+                        <div style={{ fontWeight: 600 }}>
+                          {inv.stock ? `${inv.stock.symbol} · ${inv.name}` : inv.name}
+                        </div>
                         <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                          {ASSET_CLASS_LABELS[inv.assetClass]} · {inv.provider}{' '}
+                          {inv.stock
+                            ? `${inv.stock.exchange} · ${formatShares(val.netShares)} shares`
+                            : ASSET_CLASS_LABELS[inv.assetClass]}{' '}
+                          · {inv.provider}{' '}
                           <MaskedField value={inv.accountFolio} label="folio" />
                         </div>
                       </td>
@@ -423,9 +437,14 @@ export function EmergencyView({ onNavigate }: EmergencyViewProps) {
                         {inv.statementLocation || 'Check platform portal / CAMS CAS'}
                       </td>
                       <td className="text-right tabular-nums">
-                        <strong>~{formatINR(inv.currentValue)}</strong>
+                        <strong>
+                          {val.unitPriceSource === 'live' ? '' : '~'}
+                          {formatINR(val.currentValueINR)}
+                        </strong>
                         <div className="text-muted" style={{ fontSize: '0.72rem' }}>
-                          {formatDate(inv.valuationDate)}
+                          {val.unitPriceSource === 'live'
+                            ? 'Live market'
+                            : formatDate(inv.valuationDate)}
                         </div>
                       </td>
                     </tr>

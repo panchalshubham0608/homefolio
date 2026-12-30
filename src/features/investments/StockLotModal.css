@@ -1,0 +1,69 @@
+.lot-type-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lot-type-pill {
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 650;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  transition: all 120ms ease;
+}
+
+.lot-type-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.lot-type-pill.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #ffffff;
+}
+
+.lot-type-pill.is-sell.active {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+
+.lot-impact-box {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+}
+
+.lot-impact-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lot-impact-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.lot-impact-val {
+  font-size: 0.92rem;
+  font-weight: 750;
+  color: var(--ink-primary);
+}
+
+.lot-impact-sub {
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
+}

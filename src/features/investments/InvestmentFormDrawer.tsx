@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Activity } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
 import {
   ASSET_CLASS_LABELS,
@@ -25,6 +26,7 @@ interface InvestmentFormDrawerProps {
   onClose: () => void;
   editingInvestment?: Investment;
   onSaved?: (id: string) => void;
+  onSwitchToStock?: () => void;
 }
 
 export function InvestmentFormDrawer({
@@ -32,6 +34,7 @@ export function InvestmentFormDrawer({
   onClose,
   editingInvestment,
   onSaved,
+  onSwitchToStock,
 }: InvestmentFormDrawerProps) {
   const { workspace, createInvestment, updateInvestment } = useHousehold();
   const isEdit = Boolean(editingInvestment);
@@ -185,6 +188,34 @@ export function InvestmentFormDrawer({
       }
     >
       <form id="investment-form" className="form-stack" onSubmit={handleSubmit} noValidate>
+        {!isEdit && onSwitchToStock ? (
+          <div
+            className="flex-between flex-wrap"
+            style={{
+              gap: 8,
+              padding: '10px 12px',
+              borderRadius: 12,
+              background: '#f0fdfa',
+              border: '1px solid #99f6e4',
+              fontSize: '0.8rem',
+              color: '#0f766e',
+            }}
+          >
+            <span className="flex-row" style={{ gap: 6 }}>
+              <Activity size={14} />
+              Adding an NSE/BSE or US stock with live prices?
+            </span>
+            <Button
+              variant="soft"
+              size="sm"
+              type="button"
+              onClick={onSwitchToStock}
+            >
+              Add live stock →
+            </Button>
+          </div>
+        ) : null}
+
         <TextField
           id="inv-name"
           label="Instrument / holding name"

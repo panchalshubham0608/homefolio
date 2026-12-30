@@ -17,6 +17,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useHousehold } from '../../context/HouseholdContext';
+import { useMarketQuotes } from '../../context/MarketQuotesContext';
 import {
   ASSET_CLASS_COLORS,
   ASSET_CLASS_LABELS,
@@ -24,6 +25,10 @@ import {
   REMINDER_RECURRENCE_LABELS,
   REMINDER_TYPE_LABELS,
 } from '../../data/labels';
+import {
+  isLiveStockInvestment,
+  resolveInvestmentValuation,
+} from '../investments/stockMath';
 import type { AppRoute, AssetClass } from '../../types/finance';
 import {
   daysUntil,
@@ -64,6 +69,7 @@ export function DashboardView({
     deleteReminder,
     markHouseholdReviewed,
   } = useHousehold();
+  const { quotesBySymbol, usdInrRate } = useMarketQuotes();
   const [reminderFilter, setReminderFilter] = useState<'open' | 'all' | 'completed'>('open');
   const [reviewedJustNow, setReviewedJustNow] = useState(false);
 
@@ -109,28 +115,55 @@ export function DashboardView({
       .sort((a, b) => b.localeCompare(a))[0];
 
     const activeInvestments = workspace.investments.filter((i) => i.status === 'active');
-    const totalCurrentValue = activeInvestments.reduce((sum, i) => sum + i.currentValue, 0);
-    // Calculate gain/loss ONLY for holdings where BOTH investedAmount and currentValue exist
-    const comparable = activeInvestments.filter((i) => i.investedAmount !== null);
-    const comparableInvested = comparable.reduce((sum, i) => sum + (i.investedAmount ?? 0), 0);
-    const comparableCurrent = comparable.reduce((sum, i) => sum + i.currentValue, 0);
+    const resolvedInvestments = activeInvestments.map((inv) => ({
+      inv,
+      val: resolveInvestmentValuation(inv, quotesBySymbol, usdInrRate),
+    }));
+    const totalCurrentValue = resolvedInvestments.reduce(
+      (sum, item) => sum + item.val.currentValueINR,
+      0
+    );
+    // Calculate gain/loss ONLY for holdings where cost basis exists
+    const comparable = resolvedInvestments.filter((item) => item.val.investedINR !== null);
+    const comparableInvested = comparable.reduce(
+      (sum, item) => sum + (item.val.investedINR ?? 0),
+      0
+    );
+    const comparableCurrent = comparable.reduce(
+      (sum, item) => sum + item.val.currentValueINR,
+      0
+    );
     const gainLoss = comparable.length > 0 ? comparableCurrent - comparableInvested : null;
     const gainPct =
       gainLoss !== null && comparableInvested > 0
         ? (gainLoss / comparableInvested) * 100
         : null;
     const missingCostCount = activeInvestments.length - comparable.length;
+    const liveQuotedStocksCount = resolvedInvestments.filter(
+      (item) => item.val.isStock && item.val.unitPriceSource === 'live'
+    ).length;
     const latestValDate = activeInvestments
       .map((i) => i.valuationDate)
       .sort((a, b) => b.localeCompare(a))[0];
-    const staleInvestments = activeInvestments.filter(
-      (i) => i.flaggedForReview || isStaleDate(i.valuationDate, staleThresholdDays)
-    );
+    const staleInvestments = resolvedInvestments
+      .filter(
+        ({ inv, val }) =>
+          inv.flaggedForReview ||
+          (!isLiveStockInvestment(inv) &&
+            isStaleDate(inv.valuationDate, staleThresholdDays)) ||
+          (val.isStock &&
+            val.unitPriceSource !== 'live' &&
+            isStaleDate(inv.valuationDate, staleThresholdDays))
+      )
+      .map(({ inv }) => inv);
 
     // Asset class breakdown
     const classTotals = new Map<AssetClass, number>();
-    for (const inv of activeInvestments) {
-      classTotals.set(inv.assetClass, (classTotals.get(inv.assetClass) ?? 0) + inv.currentValue);
+    for (const { inv, val } of resolvedInvestments) {
+      classTotals.set(
+        inv.assetClass,
+        (classTotals.get(inv.assetClass) ?? 0) + val.currentValueINR
+      );
     }
     const allocation = Array.from(classTotals.entries())
       .map(([assetClass, value]) => ({
@@ -161,11 +194,12 @@ export function DashboardView({
       gainLoss,
       gainPct,
       missingCostCount,
+      liveQuotedStocksCount,
       latestValDate,
       staleInvestments,
       allocation,
     };
-  }, [workspace, staleThresholdDays, expiryWarningMonths]);
+  }, [workspace, staleThresholdDays, expiryWarningMonths, quotesBySymbol, usdInrRate]);
 
   // Actionable attention items
   const attentionItems = useMemo(() => {
@@ -389,7 +423,12 @@ export function DashboardView({
           onClick={() => onNavigate({ page: 'investments' })}
         >
           <div className="kpi-top">
-            <span className="kpi-label">What we own · Investments</span>
+            <span className="kpi-label flex-row" style={{ gap: 6 }}>
+              <span>What we own · Investments</span>
+              {summary.liveQuotedStocksCount > 0 ? (
+                <Badge tone="active">Live</Badge>
+              ) : null}
+            </span>
             <span className="kpi-icon brand">
               <TrendingUp size={16} />
             </span>
@@ -644,7 +683,11 @@ export function DashboardView({
             <div className="flex-between" style={{ marginBottom: 12 }}>
               <div>
                 <h2 className="card-title">Investment mix</h2>
-                <p className="card-subtitle">Manual snapshots · excl. insurance cover</p>
+                <p className="card-subtitle">
+                  {summary.liveQuotedStocksCount > 0
+                    ? 'Live stocks + snapshots · excl. insurance'
+                    : 'Manual snapshots · excl. insurance cover'}
+                </p>
               </div>
               <Button
                 variant="ghost"
