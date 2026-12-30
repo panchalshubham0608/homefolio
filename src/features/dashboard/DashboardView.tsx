@@ -1,17 +1,19 @@
 import { useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  ArrowDownRight,
   ArrowRight,
+  ArrowUpRight,
   Bell,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
-  FolderLock,
-  HardDrive,
   Landmark,
   LifeBuoy,
   Plus,
-  Shield,
+  ShieldCheck,
   Trash2,
   TrendingUp,
   UserPlus,
@@ -25,11 +27,7 @@ import {
   REMINDER_RECURRENCE_LABELS,
   REMINDER_TYPE_LABELS,
 } from '../../data/labels';
-import {
-  isLiveStockInvestment,
-  resolveInvestmentValuation,
-} from '../investments/stockMath';
-import type { AppRoute, AssetClass } from '../../types/finance';
+import type { AppRoute, AssetClass, PremiumFrequency } from '../../types/finance';
 import {
   daysUntil,
   formatDate,
@@ -44,23 +42,50 @@ import {
   isStaleDate,
 } from '../../utils/format';
 import { estimateCurrentLoanBalance } from '../../utils/loanEstimate';
+import { getNextEmiSchedule } from '../loans/loanVisuals';
+import {
+  isLiveStockInvestment,
+  resolveInvestmentValuation,
+} from '../investments/stockMath';
+import type { QuickAddAction } from '../../components/layout/AppShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { Card, CardHeader } from '../../components/ui/Card';
+import { CardHeader } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { NoticeBanner } from '../../components/ui/NoticeBanner';
 import './DashboardView.css';
 
 interface DashboardViewProps {
   onNavigate: (route: AppRoute) => void;
   onOpenShare: () => void;
   onOpenAddReminder: () => void;
+  onQuickAdd?: (action: QuickAddAction) => void;
+}
+
+function annualizeRecurringPremium(
+  premium: number,
+  frequency: PremiumFrequency
+): number {
+  if (!Number.isFinite(premium) || premium <= 0) return 0;
+  switch (frequency) {
+    case 'monthly':
+      return premium * 12;
+    case 'quarterly':
+      return premium * 4;
+    case 'half_yearly':
+      return premium * 2;
+    case 'annual':
+      return premium;
+    case 'single':
+    case 'employer_paid':
+      return 0;
+  }
 }
 
 export function DashboardView({
   onNavigate,
   onOpenShare,
   onOpenAddReminder,
+  onQuickAdd,
 }: DashboardViewProps) {
   const {
     workspace,
@@ -76,8 +101,8 @@ export function DashboardView({
   const { staleThresholdDays, expiryWarningMonths, compactIndianNumbers } =
     workspace.household.settings;
 
-  // Aggregates computed strictly per PRD business rules
   const summary = useMemo(() => {
+    // 1. Loans
     const activeLoans = workspace.loans.filter((l) => l.status === 'active');
     const loanEstimates = activeLoans.map((l) =>
       estimateCurrentLoanBalance(l, workspace.loanEvents)
@@ -88,10 +113,11 @@ export function DashboardView({
     );
     const anyLoanEstimated = loanEstimates.some((est) => est.isEstimated);
     const totalOriginal = activeLoans.reduce((sum, l) => sum + l.principalOriginal, 0);
+    const totalRepaid = Math.max(0, totalOriginal - totalOutstanding);
     const totalEmi = activeLoans.reduce((sum, l) => sum + l.emi, 0);
     const paidPercent =
       totalOriginal > 0
-        ? Math.max(0, Math.min(100, ((totalOriginal - totalOutstanding) / totalOriginal) * 100))
+        ? Math.max(0, Math.min(100, (totalRepaid / totalOriginal) * 100))
         : 0;
     const latestLoanDate = activeLoans
       .map((l) => l.lastBalanceUpdateDate)
@@ -99,7 +125,12 @@ export function DashboardView({
     const staleLoans = activeLoans.filter(
       (l) => l.flaggedForReview || isStaleDate(l.lastBalanceUpdateDate, staleThresholdDays)
     );
+    const nextEmi = activeLoans
+      .filter((l) => l.emi > 0)
+      .map((loan) => ({ loan, schedule: getNextEmiSchedule(loan.dueDay) }))
+      .sort((a, b) => a.schedule.daysAway - b.schedule.daysAway)[0];
 
+    // 2. Insurance
     const activePolicies = workspace.policies.filter((p) => p.status === 'active');
     const personalPolicies = activePolicies.filter((p) => !p.isEmployerProvided);
     const employerPolicies = activePolicies.filter((p) => p.isEmployerProvided);
@@ -107,13 +138,38 @@ export function DashboardView({
       isExpiringWithinMonths(p.expiryDate, expiryWarningMonths)
     );
     const expiredPolicies = activePolicies.filter((p) => isExpiredDate(p.expiryDate));
-    const missingInfoPolicies = activePolicies.filter(
-      (p) => p.nominees.length === 0 || p.claimContacts.length === 0
-    );
+    const missingInfoPolicies = activePolicies.filter((p) => {
+      const hasNominee =
+        (p.nomineeDetails?.length ?? 0) > 0 || p.nominees.length > 0;
+      return !hasNominee || p.claimContacts.length === 0;
+    });
     const latestPolicyReview = activePolicies
       .map((p) => p.lastReviewedDate)
+      .filter(Boolean)
       .sort((a, b) => b.localeCompare(a))[0];
 
+    let annualRecurringPremium = 0;
+    let singlePaidCount = 0;
+    let insuranceReadinessPts = 0;
+    for (const pol of activePolicies) {
+      annualRecurringPremium += annualizeRecurringPremium(pol.premium, pol.frequency);
+      if (pol.frequency === 'single') singlePaidCount += 1;
+      const hasNominee =
+        (pol.nomineeDetails?.length ?? 0) > 0 || pol.nominees.length > 0;
+      const hasContact = pol.claimContacts.length > 0;
+      const hasDocs = workspace.documents.some((d) =>
+        d.links.some((lnk) => lnk.entityType === 'insurance' && lnk.entityId === pol.id)
+      );
+      if (hasNominee) insuranceReadinessPts += 1;
+      if (hasContact) insuranceReadinessPts += 1;
+      if (hasDocs) insuranceReadinessPts += 1;
+    }
+    const insuranceReadinessPct =
+      activePolicies.length > 0
+        ? Math.round((insuranceReadinessPts / (activePolicies.length * 3)) * 100)
+        : 0;
+
+    // 3. Investments (Live Stocks + Manual Holdings)
     const activeInvestments = workspace.investments.filter((i) => i.status === 'active');
     const resolvedInvestments = activeInvestments.map((inv) => ({
       inv,
@@ -123,7 +179,6 @@ export function DashboardView({
       (sum, item) => sum + item.val.currentValueINR,
       0
     );
-    // Calculate gain/loss ONLY for holdings where cost basis exists
     const comparable = resolvedInvestments.filter((item) => item.val.investedINR !== null);
     const comparableInvested = comparable.reduce(
       (sum, item) => sum + (item.val.investedINR ?? 0),
@@ -139,12 +194,35 @@ export function DashboardView({
         ? (gainLoss / comparableInvested) * 100
         : null;
     const missingCostCount = activeInvestments.length - comparable.length;
-    const liveQuotedStocksCount = resolvedInvestments.filter(
-      (item) => item.val.isStock && item.val.unitPriceSource === 'live'
-    ).length;
+
+    let liveStockCount = 0;
+    let liveQuotedStocksCount = 0;
+    let totalStocksINR = 0;
+    let totalStocksDayChangeINR = 0;
+    let hasDayChange = false;
+
+    for (const { inv, val } of resolvedInvestments) {
+      if (isLiveStockInvestment(inv)) {
+        liveStockCount += 1;
+        totalStocksINR += val.currentValueINR;
+        if (val.unitPriceSource === 'live') liveQuotedStocksCount += 1;
+        if (val.dayChangeINR !== null) {
+          totalStocksDayChangeINR += val.dayChangeINR;
+          hasDayChange = true;
+        }
+      }
+    }
+
+    const prevStocksBase = totalStocksINR - totalStocksDayChangeINR;
+    const stocksDayChangePct =
+      hasDayChange && prevStocksBase > 0
+        ? (totalStocksDayChangeINR / prevStocksBase) * 100
+        : null;
+
     const latestValDate = activeInvestments
       .map((i) => i.valuationDate)
       .sort((a, b) => b.localeCompare(a))[0];
+
     const staleInvestments = resolvedInvestments
       .filter(
         ({ inv, val }) =>
@@ -157,7 +235,6 @@ export function DashboardView({
       )
       .map(({ inv }) => inv);
 
-    // Asset class breakdown
     const classTotals = new Map<AssetClass, number>();
     for (const { inv, val } of resolvedInvestments) {
       classTotals.set(
@@ -173,14 +250,40 @@ export function DashboardView({
       }))
       .sort((a, b) => b.value - a.value);
 
+    // Overall Household Readiness Score (freshness + policy completeness + no expired)
+    const totalChecks =
+      activeLoans.length +
+      activeInvestments.length +
+      activePolicies.length * 2;
+    const passedChecks =
+      (activeLoans.length - staleLoans.length) +
+      (activeInvestments.length - staleInvestments.length) +
+      (activePolicies.length - expiredPolicies.length) +
+      (activePolicies.length - missingInfoPolicies.length);
+    const householdReadinessPct =
+      totalChecks > 0
+        ? Math.max(0, Math.min(100, Math.round((passedChecks / totalChecks) * 100)))
+        : 100;
+
+    const netFinancialPosition = totalCurrentValue - totalOutstanding;
+    const totalRecordsCount =
+      workspace.loans.length +
+      workspace.investments.length +
+      workspace.policies.length;
+
     return {
+      totalRecordsCount,
+      netFinancialPosition,
+      householdReadinessPct,
       activeLoans,
       totalOutstanding,
       anyLoanEstimated,
+      totalRepaid,
       totalEmi,
       paidPercent,
       latestLoanDate,
       staleLoans,
+      nextEmi,
       activePolicies,
       personalPolicies,
       employerPolicies,
@@ -188,13 +291,20 @@ export function DashboardView({
       expiredPolicies,
       missingInfoPolicies,
       latestPolicyReview,
+      annualRecurringPremium,
+      singlePaidCount,
+      insuranceReadinessPct,
       activeInvestments,
       totalCurrentValue,
       comparableInvested,
       gainLoss,
       gainPct,
       missingCostCount,
+      liveStockCount,
       liveQuotedStocksCount,
+      totalStocksINR,
+      totalStocksDayChangeINR: hasDayChange ? totalStocksDayChangeINR : null,
+      stocksDayChangePct,
       latestValDate,
       staleInvestments,
       allocation,
@@ -238,8 +348,10 @@ export function DashboardView({
     }
 
     for (const p of summary.missingInfoPolicies) {
+      const hasNominee =
+        (p.nomineeDetails?.length ?? 0) > 0 || p.nominees.length > 0;
       const gaps: string[] = [];
-      if (p.nominees.length === 0) gaps.push('nominee');
+      if (!hasNominee) gaps.push('nominee');
       if (p.claimContacts.length === 0) gaps.push('claim contact');
       items.push({
         id: `gap_${p.id}`,
@@ -294,194 +406,748 @@ export function DashboardView({
     window.setTimeout(() => setReviewedJustNow(false), 2500);
   };
 
+  // SVG Circular Ring math (r = 34)
+  const ringRadius = 34;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset =
+    ringCircumference - (summary.householdReadinessPct / 100) * ringCircumference;
+
   return (
-    <div className="stack-lg">
-      {/* Honest manual-data freshness notice */}
-      <NoticeBanner
-        tone="info"
-        icon={<Clock size={16} />}
-        action={
-          canWrite ? (
-            <Button variant="secondary" size="sm" onClick={handleMarkReviewed}>
-              {reviewedJustNow ? (
-                <>
-                  <Check size={14} /> Marked reviewed
-                </>
-              ) : (
-                'Mark reviewed today'
-              )}
-            </Button>
-          ) : undefined
-        }
-      >
-        <strong>Manually maintained household records.</strong> Values are not live bank,
-        insurer, or market feeds. Last household check:{' '}
-        <strong>{formatDate(workspace.household.settings.lastHouseholdReviewDate)}</strong>{' '}
-        · Stale threshold: {staleThresholdDays} days.
-        {workspace.household.isSampleData ? (
-          <>
-            {' '}
-            <Badge tone="neutral">Illustrative sample data</Badge>
-          </>
-        ) : null}
-      </NoticeBanner>
-
-      {/* Primary KPI Strip — strictly separate liabilities, protection & assets */}
-      <section className="grid-kpi" aria-label="Household financial snapshot">
-        <button
-          type="button"
-          className="kpi-card"
-          onClick={() => onNavigate({ page: 'loans' })}
-        >
-          <div className="kpi-top">
-            <span className="kpi-label flex-row" style={{ gap: 6 }}>
-              <span>What we owe · Loans</span>
-              {summary.anyLoanEstimated ? <Badge tone="active">Est.</Badge> : null}
-            </span>
-            <span className="kpi-icon">
-              <Landmark size={16} />
-            </span>
-          </div>
-          <div className="kpi-value" title={formatINR(summary.totalOutstanding)}>
-            {formatINR(summary.totalOutstanding, compactIndianNumbers)}
-          </div>
-          <div className="kpi-sub">
-            <span className="tabular-nums">
-              <strong>{formatINR(summary.totalEmi)}</strong> / mo EMI
-            </span>
-            <span>·</span>
-            <span>{summary.activeLoans.length} active</span>
-          </div>
-          <div className="progress-track" aria-hidden="true">
-            <div className="progress-fill" style={{ width: `${summary.paidPercent}%` }} />
-          </div>
-          <div className="kpi-footer">
-            <span>
-              {summary.latestLoanDate
-                ? `${summary.anyLoanEstimated ? 'Verified' : 'Updated'} ${formatDate(summary.latestLoanDate)}`
-                : 'No loans yet'}
-            </span>
-            {summary.staleLoans.length > 0 ? (
-              <Badge tone="stale">{summary.staleLoans.length} stale</Badge>
-            ) : (
-              <span className="tabular-nums">{formatPercent(summary.paidPercent, 0)} repaid</span>
-            )}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          className="kpi-card"
-          onClick={() => onNavigate({ page: 'insurance' })}
-        >
-          <div className="kpi-top">
-            <span className="kpi-label">What protects us · Insurance</span>
-            <span
-              className={`kpi-icon ${summary.expiringPolicies.length > 0 ? 'warn' : 'brand'}`}
-            >
-              <Shield size={16} />
-            </span>
-          </div>
-          <div className="kpi-value">
-            {summary.activePolicies.length}{' '}
-            <span style={{ fontSize: '0.98rem', fontWeight: 550, color: 'var(--ink-secondary)' }}>
-              active {summary.activePolicies.length === 1 ? 'policy' : 'policies'}
-            </span>
-          </div>
-          <div className="kpi-sub">
-            <span>{summary.personalPolicies.length} personal / loan cover</span>
-            <span>·</span>
-            <span>{summary.employerPolicies.length} employer</span>
-          </div>
-          <div className="flex-row flex-wrap">
-            {summary.expiringPolicies.length > 0 ? (
-              <Badge tone="warn">
-                {summary.expiringPolicies.length} expiring ≤ {expiryWarningMonths} mo
-              </Badge>
-            ) : (
-              <Badge tone="active">None expiring soon</Badge>
-            )}
-            {summary.missingInfoPolicies.length > 0 ? (
-              <Badge tone="danger">
-                {summary.missingInfoPolicies.length} missing details
-              </Badge>
-            ) : null}
-          </div>
-          <div className="kpi-footer">
-            <span>
-              {summary.latestPolicyReview
-                ? `Reviewed ${formatDate(summary.latestPolicyReview)}`
-                : 'No policies yet'}
-            </span>
-            <span>Non-additive</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          className="kpi-card"
-          onClick={() => onNavigate({ page: 'investments' })}
-        >
-          <div className="kpi-top">
-            <span className="kpi-label flex-row" style={{ gap: 6 }}>
-              <span>What we own · Investments</span>
-              {summary.liveQuotedStocksCount > 0 ? (
-                <Badge tone="active">Live</Badge>
-              ) : null}
-            </span>
-            <span className="kpi-icon brand">
-              <TrendingUp size={16} />
-            </span>
-          </div>
-          <div className="kpi-value" title={formatINR(summary.totalCurrentValue)}>
-            {formatINR(summary.totalCurrentValue, compactIndianNumbers)}
-          </div>
-          <div className="kpi-sub">
-            <span className="tabular-nums">
-              Invested {formatINR(summary.comparableInvested, compactIndianNumbers)}
-            </span>
-            {summary.gainLoss !== null ? (
-              <span
-                className={`tabular-nums ${summary.gainLoss >= 0 ? 'text-positive' : 'text-danger'}`}
-                style={{ fontWeight: 600 }}
+    <div className="home-page stack-lg">
+      {/* Top Hero: Welcome Bento when brand new, or Luminous Household Command Hero */}
+      {summary.totalRecordsCount === 0 ? (
+        <section className="home-empty-bento" aria-label="Welcome to Homefolio">
+          <span className="home-empty-icon" aria-hidden="true">
+            <TrendingUp size={26} />
+          </span>
+          <span className="home-hero-eyebrow">{workspace.household.name}</span>
+          <h1 className="home-empty-title">
+            Your private household finance command centre
+          </h1>
+          <p className="home-empty-desc">
+            Start by adding a loan, a live stock or investment, or an insurance policy.
+            Everything stays end-to-end encrypted and neatly organized for your family.
+          </p>
+          {canWrite ? (
+            <div className="home-empty-actions">
+              <Button
+                variant="primary"
+                onClick={() =>
+                  onQuickAdd ? onQuickAdd('stock') : onNavigate({ page: 'investments' })
+                }
               >
-                {formatSignedINR(summary.gainLoss, true)}
-                {summary.gainPct !== null ? ` (${formatPercent(summary.gainPct)})` : ''}
-              </span>
-            ) : null}
-          </div>
-          {summary.missingCostCount > 0 ? (
-            <div style={{ fontSize: '0.72rem', color: 'var(--ink-muted)' }}>
-              Gain/loss excludes {summary.missingCostCount} holding without cost basis
+                <Plus size={15} /> Add a stock
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  onQuickAdd ? onQuickAdd('loan') : onNavigate({ page: 'loans' })
+                }
+              >
+                <Plus size={15} /> Add a loan
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  onQuickAdd ? onQuickAdd('policy') : onNavigate({ page: 'insurance' })
+                }
+              >
+                <Plus size={15} /> Add a policy
+              </Button>
             </div>
           ) : null}
-          <div className="kpi-footer">
-            <span>
-              {summary.latestValDate
-                ? `Latest valuation ${formatDate(summary.latestValDate)}`
-                : 'No holdings yet'}
+        </section>
+      ) : (
+        <section className="home-hero" aria-label="Household financial overview">
+          <div className="home-hero-top">
+            <span className="home-hero-eyebrow">
+              {workspace.household.name} · Overview
             </span>
-            {summary.staleInvestments.length > 0 ? (
-              <Badge tone="stale">{summary.staleInvestments.length} stale</Badge>
-            ) : (
-              <Badge tone="active">Fresh</Badge>
-            )}
+            <div className="home-hero-status-row">
+              <span
+                className="home-health-pill-mobile tabular-nums"
+                aria-label={`${summary.householdReadinessPct}% household records healthy`}
+              >
+                <svg
+                  className="home-mini-ring-svg"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                >
+                  <circle className="home-mini-ring-track" cx="10" cy="10" r="7.5" />
+                  <circle
+                    className="home-mini-ring-progress"
+                    cx="10"
+                    cy="10"
+                    r="7.5"
+                    stroke="#0d9488"
+                    strokeDasharray={2 * Math.PI * 7.5}
+                    strokeDashoffset={
+                      2 * Math.PI * 7.5 -
+                      (summary.householdReadinessPct / 100) * (2 * Math.PI * 7.5)
+                    }
+                  />
+                </svg>
+                {summary.householdReadinessPct}% healthy
+              </span>
+              {workspace.household.isSampleData ? (
+                <Badge tone="neutral">Sample data</Badge>
+              ) : null}
+              <span className="home-freshness-pill">
+                <Clock size={12} aria-hidden="true" />
+                Checked{' '}
+                {formatRelativeAge(
+                  workspace.household.settings.lastHouseholdReviewDate
+                )}
+              </span>
+              {canWrite ? (
+                <button
+                  type="button"
+                  className="home-review-btn"
+                  onClick={handleMarkReviewed}
+                >
+                  {reviewedJustNow ? (
+                    <>
+                      <Check size={12} /> Reviewed
+                    </>
+                  ) : (
+                    'Mark reviewed'
+                  )}
+                </button>
+              ) : null}
+            </div>
           </div>
-        </button>
+
+          <div className="home-hero-main">
+            <div className="home-hero-copy">
+              <div className="home-hero-dual">
+                <button
+                  type="button"
+                  className="home-hero-stat-btn"
+                  onClick={() => onNavigate({ page: 'investments' })}
+                  title={`Total investments: ${formatINR(summary.totalCurrentValue)}`}
+                >
+                  <span className="home-hero-label-row">
+                    <span className="home-hero-label">Investments</span>
+                    {summary.liveQuotedStocksCount > 0 ? (
+                      <span className="home-live-tag">
+                        <span className="home-live-dot" aria-hidden="true" />
+                        Live
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="home-hero-dual-value is-assets tabular-nums">
+                    {formatINR(summary.totalCurrentValue, compactIndianNumbers)}
+                  </span>
+                  <span className="home-hero-dual-meta">
+                    {summary.activeInvestments.length}{' '}
+                    {summary.activeInvestments.length === 1 ? 'holding' : 'holdings'}
+                    {summary.liveStockCount > 0
+                      ? ` · ${summary.liveStockCount} ${
+                          summary.liveStockCount === 1 ? 'stock' : 'stocks'
+                        }`
+                      : ''}
+                  </span>
+                </button>
+
+                <span className="home-hero-dual-divider" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  className="home-hero-stat-btn"
+                  onClick={() => onNavigate({ page: 'loans' })}
+                  title={`Total remaining loans: ${formatINR(summary.totalOutstanding)}`}
+                >
+                  <span className="home-hero-label-row">
+                    <span className="home-hero-label">Loans remaining</span>
+                    {summary.anyLoanEstimated ? (
+                      <span className="home-est-tag">Est.</span>
+                    ) : null}
+                  </span>
+                  <span className="home-hero-dual-value tabular-nums">
+                    {formatINR(summary.totalOutstanding, compactIndianNumbers)}
+                  </span>
+                  <span className="home-hero-dual-meta tabular-nums">
+                    {summary.activeLoans.length}{' '}
+                    {summary.activeLoans.length === 1 ? 'active loan' : 'active loans'}
+                    {summary.activeLoans.length > 0
+                      ? ` · ${formatPercent(summary.paidPercent, 0)} repaid`
+                      : ''}
+                  </span>
+                </button>
+              </div>
+
+              <div className="home-hero-sub-row tabular-nums">
+                <span
+                  className="home-net-chip"
+                  title={`Net financial position (Investments minus Loans): ${formatSignedINR(summary.netFinancialPosition)}. Excludes home/property value and insurance cover.`}
+                >
+                  Net balance{' '}
+                  <strong>
+                    {formatSignedINR(summary.netFinancialPosition, true)}
+                  </strong>
+                </span>
+
+                <span className="home-meta-chip">
+                  {summary.activePolicies.length}{' '}
+                  {summary.activePolicies.length === 1
+                    ? 'active policy'
+                    : 'active policies'}
+                </span>
+
+                {summary.totalStocksDayChangeINR !== null ? (
+                  <span
+                    className={`home-day-chip ${
+                      summary.totalStocksDayChangeINR >= 0 ? 'is-up' : 'is-down'
+                    }`}
+                  >
+                    {summary.totalStocksDayChangeINR >= 0 ? (
+                      <ArrowUpRight size={12} />
+                    ) : (
+                      <ArrowDownRight size={12} />
+                    )}
+                    Today {formatINR(Math.abs(summary.totalStocksDayChangeINR), true)}
+                    {summary.stocksDayChangePct !== null
+                      ? ` (${formatPercent(Math.abs(summary.stocksDayChangePct), 2)})`
+                      : ''}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="home-hero-note">
+                Net balance compares liquid investments vs. remaining loans — property
+                value and insurance cover stay separate.
+              </div>
+            </div>
+
+            <div
+              className="home-hero-ring-wrap"
+              aria-label={`${summary.householdReadinessPct}% household records fresh and complete`}
+              title="Share of active loans, investments, and insurance policies that are up to date with nominees and contacts"
+            >
+              <svg className="home-ring-svg" viewBox="0 0 84 84" aria-hidden="true">
+                <circle className="home-ring-track" cx="42" cy="42" r={ringRadius} />
+                <circle
+                  className="home-ring-progress"
+                  cx="42"
+                  cy="42"
+                  r={ringRadius}
+                  stroke="#0d9488"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                />
+              </svg>
+              <div className="home-ring-center">
+                <span className="home-ring-pct tabular-nums">
+                  {summary.householdReadinessPct}%
+                </span>
+                <span className="home-ring-caption">healthy</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="home-hero-dock">
+            <div className="home-dock-cell">
+              <span className="home-dock-label">Combined EMI</span>
+              <span className="home-dock-val tabular-nums">
+                {summary.totalEmi > 0 ? formatINR(summary.totalEmi) : '₹0'}
+              </span>
+              <span className="home-dock-sub">
+                {summary.activeLoans.length}{' '}
+                {summary.activeLoans.length === 1 ? 'active loan' : 'active loans'}
+              </span>
+            </div>
+
+            <div className="home-dock-cell">
+              <span className="home-dock-label">Portfolio return</span>
+              <span
+                className={`home-dock-val home-dock-val-inline tabular-nums ${
+                  summary.gainLoss === null
+                    ? ''
+                    : summary.gainLoss >= 0
+                      ? 'is-positive'
+                      : 'is-negative'
+                }`.trim()}
+              >
+                {summary.gainLoss !== null ? (
+                  <>
+                    {summary.gainLoss >= 0 ? (
+                      <ArrowUpRight size={15} className="home-dock-arrow" aria-hidden="true" />
+                    ) : (
+                      <ArrowDownRight size={15} className="home-dock-arrow" aria-hidden="true" />
+                    )}
+                    <span>{formatINR(Math.abs(summary.gainLoss), true)}</span>
+                  </>
+                ) : (
+                  '—'
+                )}
+              </span>
+              <span
+                className={`home-dock-sub tabular-nums ${
+                  summary.gainPct === null
+                    ? ''
+                    : summary.gainPct >= 0
+                      ? 'is-positive'
+                      : 'is-negative'
+                }`.trim()}
+              >
+                {summary.gainPct !== null
+                  ? `${formatPercent(Math.abs(summary.gainPct), 1)} overall`
+                  : `${summary.activeInvestments.length} holdings`}
+              </span>
+            </div>
+
+            <div className="home-dock-cell">
+              <span className="home-dock-label">Annual premium</span>
+              <span className="home-dock-val tabular-nums">
+                {summary.annualRecurringPremium > 0
+                  ? formatINR(summary.annualRecurringPremium)
+                  : summary.singlePaidCount > 0
+                    ? 'Single-pay'
+                    : summary.activePolicies.length > 0
+                      ? 'Employer-paid'
+                      : '₹0'}
+              </span>
+              <span className="home-dock-sub">
+                {summary.activePolicies.length}{' '}
+                {summary.activePolicies.length === 1 ? 'active cover' : 'active covers'}
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Three Matching Pillar Pass Cards: Loans, Investments, Insurance */}
+      <section className="stack-sm" aria-label="Core household modules">
+        <div className="home-section-head">
+          <h2 className="home-section-heading">Your three pillars</h2>
+          <span className="home-section-sub">
+            Loans · Investments · Insurance
+          </span>
+        </div>
+
+        <div className="home-pillars-grid">
+          {/* PILLAR 1: LOANS */}
+          <article
+            className="home-pillar-card"
+            onClick={() => onNavigate({ page: 'loans' })}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onNavigate({ page: 'loans' });
+              }
+            }}
+          >
+            <div
+              className="home-pillar-accent"
+              style={{ backgroundColor: '#0d9488' }}
+              aria-hidden="true"
+            />
+            <div
+              className="home-pillar-header"
+              style={{
+                background: 'linear-gradient(180deg, #f0fdfa 0%, #ffffff 100%)',
+              }}
+            >
+              <div className="home-pillar-top">
+                <div className="home-pillar-id">
+                  <span
+                    className="home-pillar-medallion"
+                    style={{ color: '#0d9488', borderColor: '#99f6e4' }}
+                    aria-hidden="true"
+                  >
+                    <Landmark size={19} />
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <span className="home-pillar-eyebrow" style={{ color: '#0f766e' }}>
+                      What we owe
+                    </span>
+                    <h3 className="home-pillar-title">Loans</h3>
+                  </div>
+                </div>
+                {summary.anyLoanEstimated ? (
+                  <span className="home-pillar-pill is-brand">Est.</span>
+                ) : (
+                  <span className="home-pillar-pill is-neutral">
+                    {summary.activeLoans.length} active
+                  </span>
+                )}
+              </div>
+
+              <div className="home-pillar-value-row">
+                <div
+                  className="home-pillar-value tabular-nums"
+                  title={formatINR(summary.totalOutstanding)}
+                >
+                  {formatINR(summary.totalOutstanding, compactIndianNumbers)}
+                </div>
+                <span className="home-pillar-pill is-brand tabular-nums">
+                  {formatPercent(summary.paidPercent, 0)} repaid
+                </span>
+              </div>
+            </div>
+
+            <div className="home-pillar-body">
+              <div className="home-mini-bar-wrap">
+                <div className="home-mini-track" aria-hidden="true">
+                  <div
+                    className="home-mini-fill"
+                    style={{
+                      width: `${summary.paidPercent}%`,
+                      backgroundColor: '#0d9488',
+                    }}
+                  />
+                </div>
+                <div className="home-mini-caption tabular-nums">
+                  <span>{formatINR(summary.totalRepaid, true)} repaid</span>
+                  <span>
+                    {summary.activeLoans.length}{' '}
+                    {summary.activeLoans.length === 1 ? 'loan' : 'loans'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="home-pillar-metrics">
+                <div className="home-pillar-metric">
+                  <span className="home-pillar-metric-label">Monthly EMI</span>
+                  <span className="home-pillar-metric-val tabular-nums">
+                    {formatINR(summary.totalEmi)}
+                  </span>
+                </div>
+                <div className="home-pillar-metric">
+                  <span className="home-pillar-metric-label">Next EMI debit</span>
+                  <span className="home-pillar-metric-val truncate">
+                    {summary.nextEmi
+                      ? summary.nextEmi.schedule.countdownLabel
+                      : 'None scheduled'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="home-pillar-footer">
+                <span>
+                  {summary.staleLoans.length > 0 ? (
+                    <Badge tone="stale">{summary.staleLoans.length} stale</Badge>
+                  ) : summary.latestLoanDate ? (
+                    `Updated ${formatRelativeAge(summary.latestLoanDate)}`
+                  ) : (
+                    'No active loans'
+                  )}
+                </span>
+                <span className="home-pillar-link">
+                  Loans <ChevronRight size={14} className="home-pillar-arrow" />
+                </span>
+              </div>
+            </div>
+          </article>
+
+          {/* PILLAR 2: INVESTMENTS */}
+          <article
+            className="home-pillar-card"
+            onClick={() => onNavigate({ page: 'investments' })}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onNavigate({ page: 'investments' });
+              }
+            }}
+          >
+            <div
+              className="home-pillar-accent"
+              style={{ backgroundColor: '#2563eb' }}
+              aria-hidden="true"
+            />
+            <div
+              className="home-pillar-header"
+              style={{
+                background: 'linear-gradient(180deg, #eff6ff 0%, #ffffff 100%)',
+              }}
+            >
+              <div className="home-pillar-top">
+                <div className="home-pillar-id">
+                  <span
+                    className="home-pillar-medallion"
+                    style={{ color: '#2563eb', borderColor: '#bfdbfe' }}
+                    aria-hidden="true"
+                  >
+                    <TrendingUp size={19} />
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <span className="home-pillar-eyebrow" style={{ color: '#1d4ed8' }}>
+                      What we own
+                    </span>
+                    <h3 className="home-pillar-title">Investments</h3>
+                  </div>
+                </div>
+                {summary.liveQuotedStocksCount > 0 ? (
+                  <span className="home-pillar-pill is-up">
+                    <Activity size={11} /> Live
+                  </span>
+                ) : (
+                  <span className="home-pillar-pill is-blue">
+                    {summary.activeInvestments.length} holdings
+                  </span>
+                )}
+              </div>
+
+              <div className="home-pillar-value-row">
+                <div
+                  className="home-pillar-value tabular-nums"
+                  title={formatINR(summary.totalCurrentValue)}
+                >
+                  {formatINR(summary.totalCurrentValue, compactIndianNumbers)}
+                </div>
+                {summary.gainLoss !== null ? (
+                  <span
+                    className={`home-pillar-pill tabular-nums ${
+                      summary.gainLoss >= 0 ? 'is-up' : 'is-down'
+                    }`}
+                  >
+                    {formatSignedINR(summary.gainLoss, true)}
+                    {summary.gainPct !== null
+                      ? ` (${formatPercent(summary.gainPct, 0)})`
+                      : ''}
+                  </span>
+                ) : (
+                  <span className="home-pillar-pill is-neutral">No cost basis</span>
+                )}
+              </div>
+            </div>
+
+            <div className="home-pillar-body">
+              <div className="home-mini-bar-wrap">
+                <div className="home-mini-track" aria-label="Asset allocation mix">
+                  {summary.allocation.length > 0 ? (
+                    summary.allocation.map((seg) => (
+                      <div
+                        key={seg.assetClass}
+                        className="home-mini-fill"
+                        style={{
+                          width: `${Math.max(seg.pct, 3)}%`,
+                          backgroundColor: ASSET_CLASS_COLORS[seg.assetClass],
+                        }}
+                        title={`${ASSET_CLASS_LABELS[seg.assetClass]}: ${formatINR(seg.value)}`}
+                      />
+                    ))
+                  ) : (
+                    <div className="home-mini-fill" style={{ width: '0%' }} />
+                  )}
+                </div>
+                <div className="home-mini-caption">
+                  <span className="truncate">
+                    {summary.allocation.length > 0
+                      ? summary.allocation
+                          .slice(0, 2)
+                          .map(
+                            (s) =>
+                              `${ASSET_CLASS_LABELS[s.assetClass]} ${formatPercent(s.pct, 0)}`
+                          )
+                          .join(' · ')
+                      : 'Add stocks, MF, EPF or FD'}
+                  </span>
+                  <span>
+                    {summary.liveStockCount > 0
+                      ? `${summary.liveStockCount} ${
+                          summary.liveStockCount === 1 ? 'stock' : 'stocks'
+                        }`
+                      : `${summary.activeInvestments.length} items`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="home-pillar-metrics">
+                <div className="home-pillar-metric">
+                  <span className="home-pillar-metric-label">Invested</span>
+                  <span className="home-pillar-metric-val tabular-nums">
+                    {formatINR(summary.comparableInvested, compactIndianNumbers)}
+                  </span>
+                </div>
+                <div className="home-pillar-metric">
+                  <span className="home-pillar-metric-label">
+                    {summary.liveStockCount > 0 ? 'Live stocks' : 'Top asset class'}
+                  </span>
+                  <span className="home-pillar-metric-val tabular-nums truncate">
+                    {summary.liveStockCount > 0
+                      ? formatINR(summary.totalStocksINR, compactIndianNumbers)
+                      : summary.allocation[0]
+                        ? ASSET_CLASS_LABELS[summary.allocation[0].assetClass]
+                        : '—'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="home-pillar-footer">
+                <span>
+                  {summary.staleInvestments.length > 0 ? (
+                    <Badge tone="stale">
+                      {summary.staleInvestments.length} stale
+                    </Badge>
+                  ) : summary.liveQuotedStocksCount > 0 ? (
+                    'Live stocks synced'
+                  ) : summary.latestValDate ? (
+                    `Valued ${formatRelativeAge(summary.latestValDate)}`
+                  ) : (
+                    'No holdings yet'
+                  )}
+                </span>
+                <span className="home-pillar-link">
+                  Investments <ChevronRight size={14} className="home-pillar-arrow" />
+                </span>
+              </div>
+            </div>
+          </article>
+
+          {/* PILLAR 3: INSURANCE */}
+          <article
+            className="home-pillar-card"
+            onClick={() => onNavigate({ page: 'insurance' })}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onNavigate({ page: 'insurance' });
+              }
+            }}
+          >
+            <div
+              className="home-pillar-accent"
+              style={{ backgroundColor: '#0f766e' }}
+              aria-hidden="true"
+            />
+            <div
+              className="home-pillar-header"
+              style={{
+                background: 'linear-gradient(180deg, #ecfdf5 0%, #ffffff 100%)',
+              }}
+            >
+              <div className="home-pillar-top">
+                <div className="home-pillar-id">
+                  <span
+                    className="home-pillar-medallion"
+                    style={{ color: '#0f766e', borderColor: '#a7f3d0' }}
+                    aria-hidden="true"
+                  >
+                    <ShieldCheck size={19} />
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <span className="home-pillar-eyebrow" style={{ color: '#047857' }}>
+                      What protects us
+                    </span>
+                    <h3 className="home-pillar-title">Insurance</h3>
+                  </div>
+                </div>
+                <span className="home-pillar-pill is-neutral">Non-additive</span>
+              </div>
+
+              <div className="home-pillar-value-row">
+                <div className="home-pillar-value tabular-nums">
+                  {summary.activePolicies.length}{' '}
+                  <span className="home-pillar-unit">
+                    active {summary.activePolicies.length === 1 ? 'policy' : 'policies'}
+                  </span>
+                </div>
+                <span
+                  className={`home-pillar-pill tabular-nums ${
+                    summary.expiringPolicies.length > 0 ||
+                    summary.missingInfoPolicies.length > 0
+                      ? 'is-warn'
+                      : 'is-brand'
+                  }`}
+                >
+                  {summary.activePolicies.length > 0
+                    ? `${summary.insuranceReadinessPct}% ready`
+                    : 'No policies'}
+                </span>
+              </div>
+            </div>
+
+            <div className="home-pillar-body">
+              <div className="home-mini-bar-wrap">
+                <div className="home-mini-track" aria-hidden="true">
+                  <div
+                    className="home-mini-fill"
+                    style={{
+                      width: `${summary.insuranceReadinessPct}%`,
+                      backgroundColor: '#0f766e',
+                    }}
+                  />
+                </div>
+                <div className="home-mini-caption">
+                  <span>
+                    {summary.personalPolicies.length} personal ·{' '}
+                    {summary.employerPolicies.length} employer
+                  </span>
+                  <span>
+                    {summary.missingInfoPolicies.length > 0
+                      ? `${summary.missingInfoPolicies.length} gap${
+                          summary.missingInfoPolicies.length === 1 ? '' : 's'
+                        }`
+                      : 'Nominees & contacts set'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="home-pillar-metrics">
+                <div className="home-pillar-metric">
+                  <span className="home-pillar-metric-label">Annual premium</span>
+                  <span className="home-pillar-metric-val tabular-nums">
+                    {summary.annualRecurringPremium > 0
+                      ? formatINR(summary.annualRecurringPremium)
+                      : summary.singlePaidCount > 0
+                        ? 'Single-pay'
+                        : summary.activePolicies.length > 0
+                          ? 'Employer-paid'
+                          : '—'}
+                  </span>
+                </div>
+                <div className="home-pillar-metric">
+                  <span className="home-pillar-metric-label">
+                    Renewals ≤ {expiryWarningMonths} mo
+                  </span>
+                  <span
+                    className={`home-pillar-metric-val ${
+                      summary.expiringPolicies.length > 0 ? 'is-warn' : ''
+                    }`.trim()}
+                  >
+                    {summary.expiringPolicies.length === 0
+                      ? 'None due'
+                      : `${summary.expiringPolicies.length} expiring`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="home-pillar-footer">
+                <span>
+                  {summary.latestPolicyReview
+                    ? `Reviewed ${formatRelativeAge(summary.latestPolicyReview)}`
+                    : 'No policies yet'}
+                </span>
+                <span className="home-pillar-link">
+                  Insurance <ChevronRight size={14} className="home-pillar-arrow" />
+                </span>
+              </div>
+            </div>
+          </article>
+        </div>
       </section>
 
-      {/* Main 2-column actionable body */}
+      {/* Main 2-Column Actionable Body */}
       <div className="grid-dashboard">
-        {/* Left column: Upcoming Reminders & Needs Attention */}
+        {/* Left Column: Needs Your Attention & Upcoming Reminders */}
         <div className="stack-lg">
-          {/* Actionable Freshness & Expiry Attention Card */}
-          <Card>
+          <div className="home-panel-card">
             <CardHeader
               title="Needs your attention"
               subtitle={
                 attentionItems.length === 0
-                  ? 'All active records are up to date with nominees and claim contacts'
-                  : `${attentionItems.length} item${attentionItems.length === 1 ? '' : 's'} expiring, incomplete, or overdue for review`
+                  ? 'All active records are fresh with nominees and claim contacts'
+                  : `${attentionItems.length} item${
+                      attentionItems.length === 1 ? '' : 's'
+                    } expiring, incomplete, or overdue for review`
               }
               action={
                 attentionItems.length > 0 ? (
@@ -521,10 +1187,9 @@ export function DashboardView({
                 ))}
               </div>
             )}
-          </Card>
+          </div>
 
-          {/* Chronological Reminders */}
-          <Card>
+          <div className="home-panel-card">
             <CardHeader
               title="Upcoming reminders"
               subtitle="EMIs, premiums, renewals, maturities & periodic reviews"
@@ -536,7 +1201,12 @@ export function DashboardView({
                 ) : undefined
               }
             />
-            <div style={{ padding: '10px 18px', borderBottom: '1px solid var(--border-subtle)' }}>
+            <div
+              style={{
+                padding: '10px 18px',
+                borderBottom: '1px solid var(--border-subtle)',
+              }}
+            >
               <div className="filter-row">
                 {(['open', 'all', 'completed'] as const).map((tab) => (
                   <button
@@ -570,11 +1240,15 @@ export function DashboardView({
                   return (
                     <div
                       key={rem.id}
-                      className={`reminder-row ${rem.status === 'completed' ? 'done' : ''}`.trim()}
+                      className={`reminder-row ${
+                        rem.status === 'completed' ? 'done' : ''
+                      }`.trim()}
                     >
                       <button
                         type="button"
-                        className={`reminder-check ${rem.status === 'completed' ? 'checked' : ''}`.trim()}
+                        className={`reminder-check ${
+                          rem.status === 'completed' ? 'checked' : ''
+                        }`.trim()}
                         disabled={!canWrite}
                         onClick={() => toggleReminderComplete(rem.id)}
                         aria-label={
@@ -583,13 +1257,18 @@ export function DashboardView({
                             : `Mark reminder complete: ${rem.title}`
                         }
                       >
-                        {rem.status === 'completed' ? <Check size={13} strokeWidth={3} /> : null}
+                        {rem.status === 'completed' ? (
+                          <Check size={13} strokeWidth={3} />
+                        ) : null}
                       </button>
 
                       <div className="reminder-content">
                         <div className="reminder-title">{rem.title}</div>
                         {rem.notes ? (
-                          <p className="text-muted" style={{ fontSize: '0.78rem', marginTop: 2 }}>
+                          <p
+                            className="text-muted"
+                            style={{ fontSize: '0.78rem', marginTop: 2 }}
+                          >
                             {rem.notes}
                           </p>
                         ) : null}
@@ -642,169 +1321,109 @@ export function DashboardView({
               </div>
             )}
             <div className="reminder-disclaimer">
-              Checking off a reminder only tracks your review checklist — it does not pay
-              an EMI, renew a policy, or transfer funds.
+              Checking off a reminder only tracks your checklist — it does not pay an
+              EMI, renew a policy, or move funds.
             </div>
-          </Card>
+          </div>
         </div>
 
-        {/* Right column: Emergency Guide, Asset Mix, Google Drive Vault & Family Sharing */}
+        {/* Right Column: Emergency Guide & Family Access */}
         <div className="stack-lg">
-          {/* Emergency Guide Card */}
-          <div className="emergency-quick-card">
-            <div className="flex-between">
-              <div className="flex-row" style={{ color: 'var(--status-danger-ink)', fontWeight: 700 }}>
-                <LifeBuoy size={18} />
-                <span>Emergency Guide</span>
+          <div className="home-emergency-card">
+            <div className="home-emergency-bar" aria-hidden="true" />
+            <div className="home-emergency-head">
+              <div className="flex-row" style={{ gap: 10 }}>
+                <span className="home-emergency-medallion" aria-hidden="true">
+                  <LifeBuoy size={18} />
+                </span>
+                <div>
+                  <div
+                    style={{
+                      fontSize: '0.66rem',
+                      fontWeight: 750,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      color: '#b91c1c',
+                    }}
+                  >
+                    Family safety
+                  </div>
+                  <h2 className="card-title">Emergency Guide</h2>
+                </div>
               </div>
               <Badge tone="danger">Read-only</Badge>
             </div>
-            <p className="text-secondary" style={{ fontSize: '0.83rem' }}>
-              Simplified overview of loans, policies, nominees, claim contacts, and Google
-              Drive document locations for your spouse and family.
-            </p>
-            <div className="flex-between" style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
-              <span>
-                Last reviewed{' '}
-                <strong>{formatDate(workspace.household.settings.emergencyLastReviewedDate)}</strong>
-              </span>
-              <Button
-                variant="danger-soft"
-                size="sm"
-                onClick={() => onNavigate({ page: 'emergency' })}
+            <div className="home-emergency-body">
+              <p className="text-secondary" style={{ fontSize: '0.84rem' }}>
+                Calm, simplified reference of loans, insurance nominees, claim contacts,
+                and investment statement locations for your family.
+              </p>
+              <div
+                className="flex-between flex-wrap"
+                style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}
               >
-                Open guide <ArrowRight size={13} />
-              </Button>
+                <span>
+                  Reviewed{' '}
+                  <strong>
+                    {formatDate(
+                      workspace.household.settings.emergencyLastReviewedDate
+                    )}
+                  </strong>
+                </span>
+                <Button
+                  variant="danger-soft"
+                  size="sm"
+                  onClick={() => onNavigate({ page: 'emergency' })}
+                >
+                  Open guide <ArrowRight size={13} />
+                </Button>
+              </div>
             </div>
           </div>
 
-          {/* Recorded Investment Mix */}
-          <Card padded>
-            <div className="flex-between" style={{ marginBottom: 12 }}>
-              <div>
-                <h2 className="card-title">Investment mix</h2>
-                <p className="card-subtitle">
-                  {summary.liveQuotedStocksCount > 0
-                    ? 'Live stocks + snapshots · excl. insurance'
-                    : 'Manual snapshots · excl. insurance cover'}
-                </p>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onNavigate({ page: 'investments' })}
-              >
-                View all
-              </Button>
-            </div>
-
-            {summary.allocation.length === 0 ? (
-              <p className="text-muted" style={{ fontSize: '0.84rem' }}>
-                Add investments to see your asset class breakdown.
-              </p>
-            ) : (
-              <>
-                <div className="alloc-bar" aria-label="Asset allocation bar">
-                  {summary.allocation.map((seg) => (
-                    <div
-                      key={seg.assetClass}
-                      className="alloc-segment"
-                      style={{
-                        width: `${Math.max(seg.pct, 2)}%`,
-                        backgroundColor: ASSET_CLASS_COLORS[seg.assetClass],
-                      }}
-                      title={`${ASSET_CLASS_LABELS[seg.assetClass]}: ${formatINR(seg.value)} (${formatPercent(seg.pct)})`}
-                    />
-                  ))}
-                </div>
-                <div className="alloc-legend">
-                  {summary.allocation.map((seg) => (
-                    <div key={seg.assetClass} className="alloc-legend-item">
-                      <span className="flex-row" style={{ gap: 6, minWidth: 0 }}>
-                        <span
-                          className="alloc-dot"
-                          style={{ backgroundColor: ASSET_CLASS_COLORS[seg.assetClass] }}
-                        />
-                        <span className="truncate">{ASSET_CLASS_LABELS[seg.assetClass]}</span>
-                      </span>
-                      <span className="tabular-nums text-secondary" style={{ fontWeight: 600 }}>
-                        {formatPercent(seg.pct, 0)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </Card>
-
-          {/* Google Drive Document Vault Status */}
-          <Card padded className="drive-quick-card">
-            <div className="flex-between">
-              <div className="flex-row">
-                <FolderLock size={17} className="text-positive" />
-                <div>
-                  <h2 className="card-title">Google Drive Vault</h2>
-                  <p className="card-subtitle">
-                    /{workspace.household.drive.rootFolderName}
-                  </p>
-                </div>
-              </div>
-              <Badge tone={workspace.household.drive.connected ? 'active' : 'warn'}>
-                {workspace.household.drive.connected ? 'Private' : 'Not linked'}
-              </Badge>
-            </div>
-            <div className="flex-between text-secondary" style={{ fontSize: '0.83rem' }}>
-              <span className="flex-row" style={{ gap: 6 }}>
-                <HardDrive size={14} className="text-muted" />
-                {workspace.documents.length} linked{' '}
-                {workspace.documents.length === 1 ? 'document' : 'documents'}
-              </span>
-              <span className="text-muted" style={{ fontSize: '0.75rem' }}>
-                No public links
-              </span>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              fullWidth
-              onClick={() => onNavigate({ page: 'documents' })}
-            >
-              Browse documents <ArrowRight size={13} />
-            </Button>
-          </Card>
-
-          {/* Family Sharing Summary */}
-          <Card padded>
-            <div className="flex-between" style={{ marginBottom: 12 }}>
-              <div>
-                <h2 className="card-title">Family access</h2>
-                <p className="card-subtitle">
-                  {workspace.members.length} active ·{' '}
-                  {workspace.invites.filter((i) => i.status === 'pending').length} pending
-                </p>
-              </div>
-              <Button variant="soft" size="sm" onClick={onOpenShare}>
-                <UserPlus size={14} /> Share
-              </Button>
-            </div>
-            <div className="stack-sm">
+          <div className="home-panel-card">
+            <CardHeader
+              title="Family access"
+              subtitle={`${workspace.members.length} active · ${
+                workspace.invites.filter((i) => i.status === 'pending').length
+              } pending`}
+              action={
+                <Button variant="soft" size="sm" onClick={onOpenShare}>
+                  <UserPlus size={14} /> Share
+                </Button>
+              }
+            />
+            <div className="card-pad list-divider">
               {workspace.members.map((m) => (
                 <div key={m.uid} className="family-member-mini">
                   <span className="flex-row" style={{ minWidth: 0 }}>
                     <span className="avatar-circle" aria-hidden="true">
                       {getInitials(m.displayName)}
                     </span>
-                    <span className="truncate" style={{ fontWeight: 550 }}>
-                      {m.displayName}
-                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="truncate" style={{ fontWeight: 600 }}>
+                        {m.displayName}
+                      </div>
+                      <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                        {m.relationship}
+                      </div>
+                    </div>
                   </span>
-                  <Badge tone={m.role === 'owner' ? 'goal' : m.role === 'member' ? 'neutral' : 'stale'}>
+                  <Badge
+                    tone={
+                      m.role === 'owner'
+                        ? 'goal'
+                        : m.role === 'member'
+                          ? 'neutral'
+                          : 'stale'
+                    }
+                  >
                     {MEMBER_ROLE_LABELS[m.role]}
                   </Badge>
                 </div>
               ))}
             </div>
-          </Card>
+          </div>
         </div>
       </div>
     </div>

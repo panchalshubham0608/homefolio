@@ -489,9 +489,9 @@ export function InvestmentsView({ selectedId, onNavigate }: InvestmentsViewProps
                   }`}
                 >
                   {isUp ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
-                  {formatSignedINR(val.gainLossINR, true)}
+                  {formatINR(Math.abs(val.gainLossINR), true)}
                   {val.gainLossPct !== null
-                    ? ` (${formatSignedPercent(val.gainLossPct, 1)})`
+                    ? ` (${formatPercent(Math.abs(val.gainLossPct), 1)})`
                     : ''}
                 </span>
               ) : (
@@ -908,9 +908,9 @@ export function InvestmentsView({ selectedId, onNavigate }: InvestmentsViewProps
                       ) : (
                         <ArrowDownRight size={13} />
                       )}
-                      Today {formatSignedINR(summary.totalStocksDayChangeINR, true)}
+                      Today {formatINR(Math.abs(summary.totalStocksDayChangeINR), true)}
                       {summary.stocksDayChangePct !== null
-                        ? ` (${formatSignedPercent(summary.stocksDayChangePct)})`
+                        ? ` (${formatPercent(Math.abs(summary.stocksDayChangePct), 2)})`
                         : ''}
                     </span>
                   ) : null}

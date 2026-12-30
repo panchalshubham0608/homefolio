@@ -429,7 +429,7 @@ export function InvestmentDetailView({
                     }}
                   >
                     {isGainUp ? <ArrowUpRight size={17} /> : <ArrowDownRight size={17} />}
-                    {formatSignedINR(valuation.gainLossINR)}
+                    {formatINR(Math.abs(valuation.gainLossINR))}
                   </div>
                   <div className="text-muted tabular-nums" style={{ fontSize: '0.78rem' }}>
                     {valuation.gainLossPct !== null

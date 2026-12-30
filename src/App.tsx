@@ -113,6 +113,7 @@ function HomefolioRouter() {
               onNavigate={navigate}
               onOpenShare={() => setShareOpen(true)}
               onOpenAddReminder={() => setQuickAdd('reminder')}
+              onQuickAdd={(action) => setQuickAdd(action)}
             />
           ) : null}
 
